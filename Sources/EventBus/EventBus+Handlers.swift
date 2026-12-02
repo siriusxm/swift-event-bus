@@ -130,23 +130,19 @@ extension EventBus {
         operation: @escaping @Sendable (EventBus, TrackedBusEvent<EventType, Payload>) async -> Void
     ) async {
         let inputEventSequenceIndex = typedTrackedEvent.eventHistory.currentEventSequenceIndex ?? .min
-        let deferredTask = DeferredStartTask { [weak self] in
-            guard let self else {
-                return
-            }
-            await operation(self, typedTrackedEvent)
-        }
-        if let handlerID = handlingInstances.addSerialHandling(
-            task: deferredTask.task,
+        if let handling = handlingInstances.addSerialHandling(
             for: eventToMatch,
-            at: inputEventSequenceIndex
+            at: inputEventSequenceIndex,
+            operation: { [weak self] in
+                guard let self else {
+                    return
+                }
+                await operation(self, typedTrackedEvent)
+            }
         ) {
-            deferredTask.start()
-            await deferredTask.waitForCompletion()
-            handlingInstances.removeHandlingTask(with: handlerID)
+            await handling.task.value
+            handlingInstances.removeHandlingTask(with: handling.handlerID)
         } else {
-            deferredTask.discard()
-            await deferredTask.waitForCompletion()
             notifyErrorObservers(about: CancellationError(), for: typedTrackedEvent)
         }
     }

@@ -51,22 +51,28 @@ final class EventBusHandlingInstancesStorage: Sendable {
     }
 
     func addSerialHandling<T: EventType>(
-        task: Task<Void, Never>,
         for event: T,
-        at eventSequenceIndex: EventSequenceIndex
-    ) -> UUID? {
+        at eventSequenceIndex: EventSequenceIndex,
+        operation: @escaping @Sendable () async -> Void
+    ) -> (handlerID: UUID, task: Task<Void, Never>)? {
         let uuid = UUID()
         return state.withValue { state in
             if serialCancellationCutoff(for: event, in: state).map({ eventSequenceIndex <= $0 }) ?? false {
                 return nil
             }
 
+            // Task construction is non-blocking and does not call operation inline, though it may begin concurrently.
+            // Keep this critical section limited to the cutoff check, task construction, and registration so that
+            // admission remains atomic with cancellation.
+            let task = Task {
+                await operation()
+            }
             state.handlerTasks[uuid] = HandlerTask(
                 inputEventType: event,
                 serialInputEventSequenceIndex: eventSequenceIndex,
                 task: task
             )
-            return uuid
+            return (uuid, task)
         }
     }
 

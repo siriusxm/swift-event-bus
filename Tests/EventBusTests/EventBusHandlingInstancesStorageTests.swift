@@ -14,11 +14,88 @@
 //  limitations under the License.
 //
 
+import ConcurrencyExtras
 @testable import EventBus
 import Testing
 
 @Suite("EventBus handling instances storage tests")
 struct EventBusHandlingInstancesStorageTests {
+    @Test
+    func acceptedSerialHandlingCreatesAndRunsTask() async {
+        enum InputEvent: Equatable, Sendable {
+            case request
+        }
+
+        let handlingInstances = EventBusHandlingInstancesStorage()
+        let operationRan = LockIsolated(false)
+        guard let handling = handlingInstances.addSerialHandling(
+            for: InputEvent.request,
+            at: 1,
+            operation: {
+                operationRan.setValue(true)
+            }
+        ) else {
+            Issue.record("Expected serial handling to be accepted")
+            return
+        }
+
+        await handling.task.value
+        handlingInstances.removeHandlingTask(with: handling.handlerID)
+
+        #expect(operationRan.value)
+    }
+
+    @Test
+    func cancelledSerialHandlingStillRunsOperation() async {
+        enum InputEvent: Equatable, Sendable {
+            case request
+        }
+
+        let handlingInstances = EventBusHandlingInstancesStorage()
+        let suspendedOperation = SingleUseSuspendedOperation()
+        let operationCompleted = LockIsolated(false)
+        let operationObservedCancellation = LockIsolated(false)
+        guard let handling = handlingInstances.addSerialHandling(
+            for: InputEvent.request,
+            at: 1,
+            operation: {
+                await suspendedOperation.suspendUntilReleased()
+                operationObservedCancellation.setValue(Task.isCancelled)
+                operationCompleted.setValue(true)
+            }
+        ) else {
+            Issue.record("Expected serial handling to be accepted")
+            return
+        }
+
+        await suspendedOperation.waitUntilSuspended()
+        handlingInstances.cancelHandlingTasks(for: InputEvent.request, through: 1)
+        await suspendedOperation.release()
+        await handling.task.value
+
+        #expect(operationCompleted.value)
+        #expect(operationObservedCancellation.value)
+    }
+
+    @Test
+    func serialHandlingAtCancellationCutoffIsRejected() {
+        enum InputEvent: Equatable, Sendable {
+            case request
+        }
+
+        let handlingInstances = EventBusHandlingInstancesStorage()
+        handlingInstances.cancelHandlingTasks(for: InputEvent.request, through: 1)
+
+        let handling = handlingInstances.addSerialHandling(
+            for: InputEvent.request,
+            at: 1,
+            operation: {}
+        )
+        defer { handling?.task.cancel() }
+
+        #expect(handling == nil)
+    }
+
     @Test
     func serialHandlingNewerThanCutoffIsPreservedUntilLaterCancellation() async {
         enum InputEvent: Equatable, Sendable {
@@ -26,30 +103,30 @@ struct EventBusHandlingInstancesStorageTests {
         }
 
         let handlingInstances = EventBusHandlingInstancesStorage()
-        let handlerTask = Task<Void, Never> {
-            do {
-                try await Task.sleep(for: .seconds(EventBus.defaultThirtySecondsValue))
-                Issue.record("Expected handler task to throw CancellationError")
-            } catch is CancellationError {
-                // Expected cancellation path.
-            } catch {
-                Issue.record("Expected CancellationError, got \(error)")
-            }
-        }
-        defer { handlerTask.cancel() }
-
-        let handlerID = handlingInstances.addSerialHandling(
-            task: handlerTask,
+        guard let handling = handlingInstances.addSerialHandling(
             for: InputEvent.request,
-            at: 2
-        )
-        #expect(handlerID != nil)
+            at: 2,
+            operation: {
+                do {
+                    try await Task.sleep(for: .seconds(EventBus.defaultThirtySecondsValue))
+                    Issue.record("Expected handler task to throw CancellationError")
+                } catch is CancellationError {
+                    // Expected cancellation path.
+                } catch {
+                    Issue.record("Expected CancellationError, got \(error)")
+                }
+            }
+        ) else {
+            Issue.record("Expected serial handling newer than the cutoff to be accepted")
+            return
+        }
+        defer { handling.task.cancel() }
 
         handlingInstances.cancelHandlingTasks(for: InputEvent.request, through: 1)
-        #expect(!handlerTask.isCancelled)
+        #expect(!handling.task.isCancelled)
 
         handlingInstances.cancelHandlingTasks(for: InputEvent.request, through: 3)
-        #expect(handlerTask.isCancelled)
-        await handlerTask.value
+        #expect(handling.task.isCancelled)
+        await handling.task.value
     }
 }
