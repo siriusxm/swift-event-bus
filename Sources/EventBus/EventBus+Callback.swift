@@ -28,8 +28,8 @@ public typealias EventSequenceIndex = UInt64
 
 // swiftformat:disable opaqueGenericParameters
 extension EventBus: EventBusCallback {
-    /// Cancels active handler invocations that match the provided input event and discards matching
-    /// pending serial handler invocations before they begin.
+    /// Cancels active handler invocations that match the provided input event,
+    /// and discards matching pending serial handler invocations before they begin.
     ///
     /// - Parameter event: Only operations matching this event will be cancelled.
     public func cancelHandlers(for event: any Equatable & Sendable) async {
