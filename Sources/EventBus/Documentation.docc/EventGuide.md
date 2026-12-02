@@ -432,7 +432,7 @@ For examples of how to use weak `EventBus` references from `TrackedBusEventHandl
 
 ## Cancelling Handler Invocations
 
-The `EventBus` allows you to cancel handler invocations by their input `EventType`. Call `cancelHandlers(for:)` with the same event ID used to register the handlers. For a simple event, it is the `eventID`, for a request-response handler, this is the handler's `requestID`:
+The `EventBus` allows you to cancel handler invocations by their input `EventType`. Call `cancelHandlers(for:)` with the same event ID used to register the handlers. For a `SimpleBusEventType`, this is its `eventType`; a response handler exposes its triggering event's `eventType` as `eventID`; and a request-response handler exposes its request as `requestID`:
 
 ```swift
 await eventBus.cancelHandlers(for: ColoredFoodService.ColoredFoodDelivery.requestID)

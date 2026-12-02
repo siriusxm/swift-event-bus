@@ -41,45 +41,82 @@ private extension Result where Success == Void, Failure == Error {
 
 extension CancellationHandlerTests {
     @Test
-    func serialPayloadHandlerSkipsQueuedEventsAfterCancellation() async throws {
+    func serialPayloadHandlersSkipQueuedEventsAfterCancellation() async throws {
         enum Handler: RequestResponsePayloadHandler {
             typealias RequestPayload = Int
             static let concurrencyType: EventBus.ConcurrencyType = .serial
         }
+        enum HandlerInstance: CaseIterable, Hashable, Sendable {
+            case first
+            case second
+        }
+        struct HandlerObservation: Hashable, Sendable {
+            let handler: HandlerInstance
+            let payload: Int
+        }
 
         let testBus = EventBus(defaultTimeout: PendingCancellationConstants.defaultTimeout)
-        let enteredPayloads = LockIsolated<[Int]>([])
-        let (handlerEntered, entrySignal) = AsyncStream<Int>.makeStream()
-        let (handlerCompleted, completionSignal) = AsyncStream<Int>.makeStream()
+        let enteredPayloads = LockIsolated<[HandlerInstance: [Int]]>([:])
+        let (handlerEntered, entrySignal) = AsyncStream<HandlerObservation>.makeStream()
+        let (handlerCompleted, completionSignal) = AsyncStream<HandlerObservation>.makeStream()
 
-        testBus.register(handlers: [Handler.handlerRegistration { payload in
-            enteredPayloads.withValue { $0.append(payload) }
-            entrySignal.yield(payload)
-            if payload == PendingCancellationConstants.activePayload {
-                try await Task.sleep(for: PendingCancellationConstants.longHandlerDuration)
-            }
-            completionSignal.yield(payload)
-        }])
+        testBus.register(handlers: [
+            Handler.handlerRegistration { payload in
+                enteredPayloads.withValue { $0[.first, default: []].append(payload) }
+                entrySignal.yield(HandlerObservation(handler: .first, payload: payload))
+                if payload == PendingCancellationConstants.activePayload {
+                    try await Task.sleep(for: PendingCancellationConstants.longHandlerDuration)
+                }
+                completionSignal.yield(HandlerObservation(handler: .first, payload: payload))
+            },
+            Handler.handlerRegistration { payload in
+                enteredPayloads.withValue { $0[.second, default: []].append(payload) }
+                entrySignal.yield(HandlerObservation(handler: .second, payload: payload))
+                if payload == PendingCancellationConstants.activePayload {
+                    try await Task.sleep(for: PendingCancellationConstants.longHandlerDuration)
+                }
+                completionSignal.yield(HandlerObservation(handler: .second, payload: payload))
+            },
+        ])
 
         var entries = handlerEntered.makeAsyncIterator()
         await Handler.send(eventBus: testBus, payload: PendingCancellationConstants.activePayload)
-        #expect(await entries.next() == PendingCancellationConstants.activePayload)
+        let activeEntries = [await entries.next(), await entries.next()].compactMap { $0 }
+        #expect(Set(activeEntries) == Set(HandlerInstance.allCases.map {
+            HandlerObservation(handler: $0, payload: PendingCancellationConstants.activePayload)
+        }))
 
         await Handler.send(eventBus: testBus, payload: PendingCancellationConstants.firstQueuedPayload)
         await Handler.send(eventBus: testBus, payload: PendingCancellationConstants.secondQueuedPayload)
         await testBus.cancelHandlers(for: Handler.requestID)
         await Handler.send(eventBus: testBus, payload: PendingCancellationConstants.postCancellationPayload)
 
-        try await Task<Void, Error>(maximumDuration: PendingCancellationConstants.defaultTimeout) {
+        let postCancellationCompletions = try await Task<Set<HandlerInstance>, Error>(
+            maximumDuration: PendingCancellationConstants.defaultTimeout
+        ) {
             var completions = handlerCompleted.makeAsyncIterator()
-            while let payload = await completions.next() {
-                if payload == PendingCancellationConstants.postCancellationPayload {
-                    return
+            let allHandlers = Set(HandlerInstance.allCases)
+            var completedHandlers = Set<HandlerInstance>()
+            while let completion = await completions.next() {
+                if completion.payload == PendingCancellationConstants.postCancellationPayload {
+                    completedHandlers.insert(completion.handler)
+                }
+                if completedHandlers == allHandlers {
+                    return completedHandlers
                 }
             }
+            return completedHandlers
         }.value
 
-        #expect(enteredPayloads.value == [PendingCancellationConstants.activePayload, PendingCancellationConstants.postCancellationPayload])
+        #expect(postCancellationCompletions == Set(HandlerInstance.allCases))
+        #expect(enteredPayloads.value[.first] == [
+            PendingCancellationConstants.activePayload,
+            PendingCancellationConstants.postCancellationPayload,
+        ])
+        #expect(enteredPayloads.value[.second] == [
+            PendingCancellationConstants.activePayload,
+            PendingCancellationConstants.postCancellationPayload,
+        ])
     }
 
     @Test
