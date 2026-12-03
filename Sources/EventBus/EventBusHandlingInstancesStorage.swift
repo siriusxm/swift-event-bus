@@ -20,20 +20,20 @@ import Foundation
 final class EventBusHandlingInstancesStorage: Sendable {
     typealias EventType = Equatable & Sendable
 
+    struct SerialHandlerRegistration: Sendable {
+        fileprivate let id = UUID()
+    }
+
     private struct HandlerTask: Sendable {
         let inputEventType: any EventType
         let serialInputEventSequenceIndex: EventSequenceIndex?
         let task: Task<Void, Never>
     }
 
-    private struct SerialCancellationCutoff: Sendable {
-        let inputEventType: any EventType
-        var eventSequenceIndex: EventSequenceIndex
-    }
-
     private struct State: Sendable {
         var handlerTasks: [UUID: HandlerTask] = [:]
-        var serialCancellationCutoffs: [SerialCancellationCutoff] = []
+        var serialHandlerEventTypes: [UUID: any EventType] = [:]
+        var serialCancellationCutoffs: [UUID: EventSequenceIndex] = [:]
     }
 
     private let state = LockIsolated(State())
@@ -50,14 +50,32 @@ final class EventBusHandlingInstancesStorage: Sendable {
         return uuid
     }
 
-    func addSerialHandling<T: EventType>(
-        for event: T,
+    func registerSerialHandler<T: EventType>(for event: T) -> SerialHandlerRegistration {
+        let registration = SerialHandlerRegistration()
+        state.withValue { state in
+            state.serialHandlerEventTypes[registration.id] = event
+        }
+        return registration
+    }
+
+    func unregisterSerialHandler(_ registration: SerialHandlerRegistration) {
+        state.withValue { state in
+            state.serialHandlerEventTypes[registration.id] = nil
+            state.serialCancellationCutoffs[registration.id] = nil
+        }
+    }
+
+    func addSerialHandling(
+        for registration: SerialHandlerRegistration,
         at eventSequenceIndex: EventSequenceIndex,
         operation: @escaping @Sendable () async -> Void
     ) -> (handlerID: UUID, task: Task<Void, Never>)? {
         let uuid = UUID()
         return state.withValue { state in
-            if serialCancellationCutoff(for: event, in: state).map({ eventSequenceIndex <= $0 }) ?? false {
+            guard let registeredEventType = state.serialHandlerEventTypes[registration.id] else {
+                return nil
+            }
+            if state.serialCancellationCutoffs[registration.id].map({ eventSequenceIndex <= $0 }) ?? false {
                 return nil
             }
 
@@ -68,7 +86,7 @@ final class EventBusHandlingInstancesStorage: Sendable {
                 await operation()
             }
             state.handlerTasks[uuid] = HandlerTask(
-                inputEventType: event,
+                inputEventType: registeredEventType,
                 serialInputEventSequenceIndex: eventSequenceIndex,
                 task: task
             )
@@ -85,7 +103,15 @@ final class EventBusHandlingInstancesStorage: Sendable {
         through cancellationCutoff: EventSequenceIndex
     ) {
         state.withValue { state in
-            recordSerialCancellationCutoff(cancellationCutoff, for: event, in: &state)
+            let matchingRegistrationIDs = state.serialHandlerEventTypes.compactMap { id, inputEventType in
+                eventsMatch(inputEventType, event) ? id : nil
+            }
+            for id in matchingRegistrationIDs {
+                state.serialCancellationCutoffs[id] = max(
+                    state.serialCancellationCutoffs[id] ?? cancellationCutoff,
+                    cancellationCutoff
+                )
+            }
             let matchingUUIDs = state.handlerTasks.compactMap { uuid, handlerTask in
                 if eventsMatch(handlerTask.inputEventType, event),
                    handlerTask.serialInputEventSequenceIndex.map({ $0 <= cancellationCutoff }) ?? true
@@ -118,35 +144,6 @@ final class EventBusHandlingInstancesStorage: Sendable {
                 state.handlerTasks.removeValue(forKey: uuid)
             }
         }
-    }
-
-    private func recordSerialCancellationCutoff<T: EventType>(
-        _ eventSequenceIndex: EventSequenceIndex,
-        for event: T,
-        in state: inout State
-    ) {
-        if let index = state.serialCancellationCutoffs.firstIndex(where: {
-            eventsMatch($0.inputEventType, event)
-        }) {
-            state.serialCancellationCutoffs[index].eventSequenceIndex = max(
-                state.serialCancellationCutoffs[index].eventSequenceIndex,
-                eventSequenceIndex
-            )
-        } else {
-            state.serialCancellationCutoffs.append(SerialCancellationCutoff(
-                inputEventType: event,
-                eventSequenceIndex: eventSequenceIndex
-            ))
-        }
-    }
-
-    private func serialCancellationCutoff<T: EventType>(
-        for event: T,
-        in state: State
-    ) -> EventSequenceIndex? {
-        state.serialCancellationCutoffs.first {
-            eventsMatch($0.inputEventType, event)
-        }?.eventSequenceIndex
     }
 
     private func eventsMatch<T: EventType>(_ storedEvent: any EventType, _ event: T) -> Bool {

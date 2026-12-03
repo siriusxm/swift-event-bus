@@ -72,20 +72,12 @@ extension EventBus {
         priority: TaskPriority? = nil,
         handler: @escaping Handler<Payload>
     ) -> AnyCancellable {
-        subscription(to: eventToMatch)
-            .buffer(size: maxBufferSize, prefetch: .keepFull, whenFull: .dropNewest)
-            .asyncMap(priority: priority) { [weak self] typedTrackedEvent in
-                await self?.performSerialCancellableOperation(
-                    for: eventToMatch,
-                    typedTrackedEvent: typedTrackedEvent
-                ) { eventBus, trackedEvent in
-                    let adaptedHandler: Handler<Payload> = { payload in
-                        try await handler(payload)
-                    }
-                    await eventBus.invokePayloadHandler(with: trackedEvent, handler: adaptedHandler)
-                }
+        attachSerialCancellableOperation(eventToMatch, priority: priority) { eventBus, trackedEvent in
+            let adaptedHandler: Handler<Payload> = { payload in
+                try await handler(payload)
             }
-            .sink { _ in }
+            await eventBus.invokePayloadHandler(with: trackedEvent, handler: adaptedHandler)
+        }
     }
 
     func attachSerialTrackedBusEventHandler<EventType: Equatable & Sendable, Payload: Sendable>(
@@ -93,19 +85,34 @@ extension EventBus {
         priority: TaskPriority? = nil,
         handler: @escaping TrackedBusEventHandler<EventType, Payload>
     ) -> AnyCancellable {
-        subscription(to: eventToMatch)
+        attachSerialCancellableOperation(eventToMatch, priority: priority) { eventBus, trackedEvent in
+            await eventBus.invokeTrackedBusEventHandler(with: trackedEvent) { _ in
+                try await handler(trackedEvent)
+            }
+        }
+    }
+
+    private func attachSerialCancellableOperation<EventType: Equatable & Sendable, Payload: Sendable>(
+        _ eventToMatch: EventType,
+        priority: TaskPriority?,
+        operation: @escaping @Sendable (EventBus, TrackedBusEvent<EventType, Payload>) async -> Void
+    ) -> AnyCancellable {
+        let storage = handlingInstances
+        let registration = storage.registerSerialHandler(for: eventToMatch)
+        let cancellable = subscription(to: eventToMatch)
             .buffer(size: maxBufferSize, prefetch: .keepFull, whenFull: .dropNewest)
             .asyncMap(priority: priority) { [weak self] typedTrackedEvent in
                 await self?.performSerialCancellableOperation(
-                    for: eventToMatch,
-                    typedTrackedEvent: typedTrackedEvent
-                ) { eventBus, trackedEvent in
-                    await eventBus.invokeTrackedBusEventHandler(with: trackedEvent) { _ in
-                        try await handler(trackedEvent)
-                    }
-                }
+                    registration: registration,
+                    typedTrackedEvent: typedTrackedEvent,
+                    operation: operation
+                )
             }
             .sink { _ in }
+        return AnyCancellable {
+            cancellable.cancel()
+            storage.unregisterSerialHandler(registration)
+        }
     }
 
     private func performCancellableOperation<EventType: Equatable & Sendable, Payload: Sendable>(
@@ -125,13 +132,13 @@ extension EventBus {
     }
 
     private func performSerialCancellableOperation<EventType: Equatable & Sendable, Payload: Sendable>(
-        for eventToMatch: EventType,
+        registration: EventBusHandlingInstancesStorage.SerialHandlerRegistration,
         typedTrackedEvent: TrackedBusEvent<EventType, Payload>,
         operation: @escaping @Sendable (EventBus, TrackedBusEvent<EventType, Payload>) async -> Void
     ) async {
         let inputEventSequenceIndex = typedTrackedEvent.eventHistory.currentEventSequenceIndex ?? .min
         if let handling = handlingInstances.addSerialHandling(
-            for: eventToMatch,
+            for: registration,
             at: inputEventSequenceIndex,
             operation: { [weak self] in
                 guard let self else {

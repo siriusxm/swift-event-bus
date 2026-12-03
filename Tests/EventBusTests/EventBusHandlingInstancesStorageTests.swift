@@ -27,9 +27,11 @@ struct EventBusHandlingInstancesStorageTests {
         }
 
         let handlingInstances = EventBusHandlingInstancesStorage()
+        let registration = handlingInstances.registerSerialHandler(for: InputEvent.request)
+        defer { handlingInstances.unregisterSerialHandler(registration) }
         let operationRan = LockIsolated(false)
         guard let handling = handlingInstances.addSerialHandling(
-            for: InputEvent.request,
+            for: registration,
             at: 1,
             operation: {
                 operationRan.setValue(true)
@@ -52,11 +54,13 @@ struct EventBusHandlingInstancesStorageTests {
         }
 
         let handlingInstances = EventBusHandlingInstancesStorage()
+        let registration = handlingInstances.registerSerialHandler(for: InputEvent.request)
+        defer { handlingInstances.unregisterSerialHandler(registration) }
         let suspendedOperation = SingleUseSuspendedOperation()
         let operationCompleted = LockIsolated(false)
         let operationObservedCancellation = LockIsolated(false)
         guard let handling = handlingInstances.addSerialHandling(
-            for: InputEvent.request,
+            for: registration,
             at: 1,
             operation: {
                 await suspendedOperation.suspendUntilReleased()
@@ -84,10 +88,12 @@ struct EventBusHandlingInstancesStorageTests {
         }
 
         let handlingInstances = EventBusHandlingInstancesStorage()
+        let registration = handlingInstances.registerSerialHandler(for: InputEvent.request)
+        defer { handlingInstances.unregisterSerialHandler(registration) }
         handlingInstances.cancelHandlingTasks(for: InputEvent.request, through: 1)
 
         let handling = handlingInstances.addSerialHandling(
-            for: InputEvent.request,
+            for: registration,
             at: 1,
             operation: {}
         )
@@ -103,8 +109,10 @@ struct EventBusHandlingInstancesStorageTests {
         }
 
         let handlingInstances = EventBusHandlingInstancesStorage()
+        let registration = handlingInstances.registerSerialHandler(for: InputEvent.request)
+        defer { handlingInstances.unregisterSerialHandler(registration) }
         guard let handling = handlingInstances.addSerialHandling(
-            for: InputEvent.request,
+            for: registration,
             at: 2,
             operation: {
                 do {
@@ -128,5 +136,60 @@ struct EventBusHandlingInstancesStorageTests {
         handlingInstances.cancelHandlingTasks(for: InputEvent.request, through: 3)
         #expect(handling.task.isCancelled)
         await handling.task.value
+    }
+
+    @Test
+    func newSerialHandlerRegistrationDoesNotInheritCancellationCutoff() async {
+        enum InputEvent: Equatable, Sendable {
+            case request
+        }
+
+        let handlingInstances = EventBusHandlingInstancesStorage()
+        let cancelledRegistration = handlingInstances.registerSerialHandler(for: InputEvent.request)
+        handlingInstances.cancelHandlingTasks(for: InputEvent.request, through: 1)
+        handlingInstances.unregisterSerialHandler(cancelledRegistration)
+
+        let newRegistration = handlingInstances.registerSerialHandler(for: InputEvent.request)
+        defer { handlingInstances.unregisterSerialHandler(newRegistration) }
+        let operationRan = LockIsolated(false)
+        guard let handling = handlingInstances.addSerialHandling(
+            for: newRegistration,
+            at: 1,
+            operation: {
+                operationRan.setValue(true)
+            }
+        ) else {
+            Issue.record("Expected a new serial handler registration to start without a cancellation cutoff")
+            return
+        }
+
+        await handling.task.value
+        handlingInstances.removeHandlingTask(with: handling.handlerID)
+
+        #expect(operationRan.value)
+    }
+
+    @Test
+    func unregisteredSerialHandlerRegistrationIsRejected() async {
+        enum InputEvent: Equatable, Sendable {
+            case request
+        }
+
+        let handlingInstances = EventBusHandlingInstancesStorage()
+        let registration = handlingInstances.registerSerialHandler(for: InputEvent.request)
+        handlingInstances.unregisterSerialHandler(registration)
+
+        let handling = handlingInstances.addSerialHandling(
+            for: registration,
+            at: 1,
+            operation: {}
+        )
+
+        #expect(handling == nil)
+        if let handling {
+            handling.task.cancel()
+            await handling.task.value
+            handlingInstances.removeHandlingTask(with: handling.handlerID)
+        }
     }
 }
