@@ -14,6 +14,7 @@
 //  limitations under the License.
 //
 
+import ConcurrencyExtras
 @testable import EventBus
 import Foundation
 import Testing
@@ -179,6 +180,137 @@ extension EventBusDeepExampleTests {
             #expect(result.busEvent.payload.food == "Eggs")
             #expect(result.busEvent.payload.critique == "Green Eggs sounds memorable.")
             #expect(result.busEvent.eventType == .complete)
+        }
+    }
+}
+
+// MARK: - Manual EventType with associated values
+
+private enum LegacyFetchEvent: Equatable, Sendable {
+    case fetch(id: Int)
+    case done
+}
+
+private struct LegacyFetchPayload: Equatable, Sendable {
+    let fetchId: Int
+    let result: String?
+}
+
+private typealias LegacyFetchBusEvent = BusEvent<LegacyFetchEvent, LegacyFetchPayload>
+
+extension EventBusDeepExampleTests {
+    @Suite("EventBus manual bus event with associated values")
+    struct ManualAssociatedValueEventTests {
+        @Test
+        func serialCancellationMatchesAssociatedEventValue() async throws {
+            let eventBus = EventBus(defaultTimeout: .seconds(1))
+            let handledIds = LockIsolated<[Int]>([])
+            let (enteredHandler, entrySignal) = AsyncStream<Int>.makeStream()
+            let sentEvents = eventBus.subject.bufferedValues
+
+            eventBus.add(
+                .serial,
+                handler: { (payload: LegacyFetchPayload) -> [LegacyFetchBusEvent]? in
+                    entrySignal.yield(payload.fetchId)
+                    handledIds.withValue { $0.append(payload.fetchId) }
+                    if payload.fetchId == 1 {
+                        try await Task.sleep(for: .seconds(EventBus.defaultThirtySecondsValue))
+                    }
+                    return [
+                        LegacyFetchBusEvent(
+                            eventType: .done,
+                            payload: LegacyFetchPayload(fetchId: payload.fetchId, result: "Fetched \(payload.fetchId)")
+                        ),
+                    ]
+                },
+                eventType: LegacyFetchEvent.fetch(id: 1),
+                serviceName: "fetchHandler1"
+            )
+
+            eventBus.add(
+                .serial,
+                handler: { (payload: LegacyFetchPayload) -> [LegacyFetchBusEvent]? in
+                    entrySignal.yield(payload.fetchId)
+                    handledIds.withValue { $0.append(payload.fetchId) }
+                    return [
+                        LegacyFetchBusEvent(
+                            eventType: .done,
+                            payload: LegacyFetchPayload(fetchId: payload.fetchId, result: "Fetched \(payload.fetchId)")
+                        ),
+                    ]
+                },
+                eventType: LegacyFetchEvent.fetch(id: 2),
+                serviceName: "fetchHandler2"
+            )
+
+            var entries = enteredHandler.makeAsyncIterator()
+            var sentEventIterator = sentEvents.makeAsyncIterator()
+
+            let activeTask = Task<Result<LegacyFetchPayload, Error>, Never> {
+                do {
+                    let response: TrackedBusEvent<LegacyFetchEvent, LegacyFetchPayload> = try await eventBus.sendAndWaitForMatchingResult(
+                        LegacyFetchBusEvent(
+                            eventType: .fetch(id: 1),
+                            payload: LegacyFetchPayload(fetchId: 1, result: nil)
+                        ),
+                        resultType: LegacyFetchEvent.done,
+                        matchingOption: .directResponse,
+                        timeout: .seconds(1)
+                    )
+                    return .success(response.busEvent.payload)
+                } catch {
+                    return .failure(error)
+                }
+            }
+            _ = try await sentEventIterator.next()
+            #expect(await entries.next() == 1)
+
+            let queuedTask = Task<Result<LegacyFetchPayload, Error>, Never> {
+                do {
+                    let response: TrackedBusEvent<LegacyFetchEvent, LegacyFetchPayload> = try await eventBus.sendAndWaitForMatchingResult(
+                        LegacyFetchBusEvent(
+                            eventType: .fetch(id: 1),
+                            payload: LegacyFetchPayload(fetchId: 11, result: nil)
+                        ),
+                        resultType: LegacyFetchEvent.done,
+                        matchingOption: .directResponse,
+                        timeout: .seconds(1)
+                    )
+                    return .success(response.busEvent.payload)
+                } catch {
+                    return .failure(error)
+                }
+            }
+            _ = try await sentEventIterator.next()
+
+            await eventBus.cancelHandlers(for: LegacyFetchEvent.fetch(id: 1))
+
+            let unaffectedResponse: TrackedBusEvent<LegacyFetchEvent, LegacyFetchPayload> = try await eventBus.sendAndWaitForMatchingResult(
+                LegacyFetchBusEvent(
+                    eventType: .fetch(id: 2),
+                    payload: LegacyFetchPayload(fetchId: 2, result: nil)
+                ),
+                resultType: LegacyFetchEvent.done,
+                matchingOption: .directResponse,
+                timeout: .seconds(1)
+            )
+
+            if case let .failure(error) = await activeTask.value {
+                #expect(error is CancellationError)
+            } else {
+                Issue.record("Expected active fetch(id: 1) handling to be cancelled")
+            }
+            if case let .failure(error) = await queuedTask.value {
+                #expect(error is CancellationError)
+            } else {
+                Issue.record("Expected queued fetch(id: 1) handling to be cancelled")
+            }
+
+            #expect(unaffectedResponse.busEvent.payload == LegacyFetchPayload(
+                fetchId: 2,
+                result: "Fetched 2"
+            ))
+            #expect(handledIds.value == [1, 2])
         }
     }
 }
