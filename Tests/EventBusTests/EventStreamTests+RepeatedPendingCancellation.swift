@@ -36,6 +36,18 @@ private extension Result where Success == Void, Failure == Error {
     }
 }
 
+private func nextRequestRecord<R: RequestResponsePayloadHandler>(
+    of _: R.Type,
+    from iterator: inout AsyncThrowingStream<BusEventProcessRecord, Error>.Iterator
+) async throws -> BusEventProcessRecord? {
+    while let record = try await iterator.next() {
+        if record.busEvent is R.Request {
+            return record
+        }
+    }
+    return nil
+}
+
 extension CancellationHandlerTests {
     @Test
     func serialSecondCancellationAdvancesCutoff() async throws {
@@ -60,6 +72,12 @@ extension CancellationHandlerTests {
             return payload
         }])
 
+        // Create subscription before any cancellation to avoid latent race where
+        // late round-1 records (like CancellationError events) reach a subscription
+        // created after the cancel and pollute the iterator order.
+        let allEvents = testBus.subject.bufferedValues
+        var allEventIterator = allEvents.makeAsyncIterator()
+
         var entries = handlerEntered.makeAsyncIterator()
         let firstActiveTask = Task<Result<Void, Error>, Never> {
             do {
@@ -72,13 +90,14 @@ extension CancellationHandlerTests {
                 return .failure(error)
             }
         }
+        let firstActiveEventRecord = try await nextRequestRecord(of: Handler.self, from: &allEventIterator)
+        #expect((firstActiveEventRecord?.busEvent as? Handler.Request)?.payload == RepeatedPendingCancellationConstants.firstActivePayload)
         #expect(await entries.next() == RepeatedPendingCancellationConstants.firstActivePayload)
 
         await testBus.cancelHandlers(for: Handler.requestID)
         #expect((await firstActiveTask.value).isCancellationError)
 
-        let secondRoundEvents = testBus.subject.bufferedValues
-        var secondRoundEventIterator = secondRoundEvents.makeAsyncIterator()
+        // CancellationError records remain in the original iterator, so select the next request record.
         let secondActiveTask = Task<Result<Void, Error>, Never> {
             do {
                 _ = try await Handler.sendAndWaitForResponse(
@@ -90,7 +109,7 @@ extension CancellationHandlerTests {
                 return .failure(error)
             }
         }
-        let secondActiveEventRecord = try await secondRoundEventIterator.next()
+        let secondActiveEventRecord = try await nextRequestRecord(of: Handler.self, from: &allEventIterator)
         #expect((secondActiveEventRecord?.busEvent as? Handler.Request)?.payload == RepeatedPendingCancellationConstants.secondActivePayload)
         #expect(await entries.next() == RepeatedPendingCancellationConstants.secondActivePayload)
 
@@ -105,7 +124,7 @@ extension CancellationHandlerTests {
                 return .failure(error)
             }
         }
-        let queuedEventRecord = try await secondRoundEventIterator.next()
+        let queuedEventRecord = try await nextRequestRecord(of: Handler.self, from: &allEventIterator)
         #expect((queuedEventRecord?.busEvent as? Handler.Request)?.payload == RepeatedPendingCancellationConstants.queuedPayload)
 
         await testBus.cancelHandlers(for: Handler.requestID)
