@@ -19,13 +19,16 @@
 extension Publisher where Failure == Never, Output: Sendable {
     /// Asynchronously transforms each `Output` into a `T`, one at a time, in-order.
     ///
-    /// Upstream values are buffered so none are dropped while a transform is in flight.
+    /// Upstream values are buffered according to the supplied Combine buffering configuration.
     func asyncMap<T: Sendable>(
+        bufferSize: Int = .max,
+        prefetch: Publishers.PrefetchStrategy = .byRequest,
+        whenFull: Publishers.BufferingStrategy<Never> = .dropOldest,
         priority: TaskPriority? = nil,
         isolation: isolated (any Actor)? = #isolation,
         _ transform: @escaping @Sendable (Output) async -> T
     ) -> AnyPublisher<T, Never> {
-        buffer(size: .max, prefetch: .byRequest, whenFull: .dropOldest)
+        buffer(size: bufferSize, prefetch: prefetch, whenFull: whenFull)
             .flatMap(maxPublishers: .max(1)) { value in
                 Future { promise in
                     Task(priority: priority) {

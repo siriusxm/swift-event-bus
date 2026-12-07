@@ -30,15 +30,29 @@ public final class EventBus: Sendable {
     /// Execution modes for handlers
     ///
     /// - **serial**: This type of execution will run a handler instance right after the previous instance finishes. Only
-    /// one instance runs at a time.
+    /// one instance runs at a time. Its buffer defaults to a size of 1024, `.keepFull` prefetching, and dropping the newest
+    /// event when full.
     /// - **parallel**: This type of execution will run any number of handler instances in parallel.
     /// Several instances run at the same time.
     /// - **restart**: This type of execution will cancel a running handler instance before running a new instance.
     /// Only one instance runs at a time.
     public enum ConcurrencyType: Sendable {
-        case serial
+        /// Serial handler execution with configurable Combine buffering.
+        ///
+        /// - Parameters:
+        ///   - bufferSize: The maximum number of pending events held by the serial buffer.
+        ///   - prefetch: The strategy used to request events from the bus.
+        ///   - whenFull: The strategy used when a received event exceeds the buffer's capacity.
+        case serial(
+            bufferSize: Int = 1024,
+            prefetch: Publishers.PrefetchStrategy = .keepFull,
+            whenFull: Publishers.BufferingStrategy<Never> = .dropNewest
+        )
         case parallel
         case restart
+
+        /// Serial execution using the default buffer configuration.
+        public static var serial: Self { .serial() }
     }
 
     // As a successful "never timeout" value, ten years works.
@@ -47,7 +61,6 @@ public final class EventBus: Sendable {
     public static let defaultThirtySecondsValue: Int64 = 30
     public static let maxTimeout = Duration.seconds(tenYearsInSeconds)
     public let defaultTimeout: Duration
-    let maxBufferSize = 1024
 
     let currentEventSequenceValue = LockIsolated<EventSequenceIndex>(0)
     let eventBusLogger: EventBusLoggable?

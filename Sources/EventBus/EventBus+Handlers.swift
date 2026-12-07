@@ -22,6 +22,13 @@ import Foundation
 extension EventBus {
     private typealias BridgingHandler<Payload> = @Sendable (Payload) async throws -> [AnyTrackedBusEventType?]?
 
+    struct SerialHandlerConfiguration {
+        let bufferSize: Int
+        let prefetch: Publishers.PrefetchStrategy
+        let whenFull: Publishers.BufferingStrategy<Never>
+        let priority: TaskPriority?
+    }
+
     // MARK: - Parallel handlers
 
     func attachParallelTrackedBusEventHandler<EventType: Equatable & Sendable, Payload: Sendable>(
@@ -69,10 +76,13 @@ extension EventBus {
 
     func attachSerialHandler<EventType: Equatable & Sendable, Payload: Sendable>(
         _ eventToMatch: EventType,
-        priority: TaskPriority? = nil,
+        configuration: SerialHandlerConfiguration,
         handler: @escaping Handler<Payload>
     ) -> AnyCancellable {
-        attachSerialCancellableOperation(eventToMatch, priority: priority) { eventBus, trackedEvent in
+        attachSerialCancellableOperation(
+            eventToMatch,
+            configuration: configuration
+        ) { eventBus, trackedEvent in
             let adaptedHandler: Handler<Payload> = { payload in
                 try await handler(payload)
             }
@@ -82,10 +92,13 @@ extension EventBus {
 
     func attachSerialTrackedBusEventHandler<EventType: Equatable & Sendable, Payload: Sendable>(
         _ eventToMatch: EventType,
-        priority: TaskPriority? = nil,
+        configuration: SerialHandlerConfiguration,
         handler: @escaping TrackedBusEventHandler<EventType, Payload>
     ) -> AnyCancellable {
-        attachSerialCancellableOperation(eventToMatch, priority: priority) { eventBus, trackedEvent in
+        attachSerialCancellableOperation(
+            eventToMatch,
+            configuration: configuration
+        ) { eventBus, trackedEvent in
             await eventBus.invokeTrackedBusEventHandler(with: trackedEvent) { _ in
                 try await handler(trackedEvent)
             }
@@ -94,14 +107,18 @@ extension EventBus {
 
     private func attachSerialCancellableOperation<EventType: Equatable & Sendable, Payload: Sendable>(
         _ eventToMatch: EventType,
-        priority: TaskPriority?,
+        configuration: SerialHandlerConfiguration,
         operation: @escaping @Sendable (EventBus, TrackedBusEvent<EventType, Payload>) async -> Void
     ) -> AnyCancellable {
         let storage = handlingInstances
         let registration = storage.registerSerialHandler(for: eventToMatch)
         let cancellable = subscription(to: eventToMatch)
-            .buffer(size: maxBufferSize, prefetch: .keepFull, whenFull: .dropNewest)
-            .asyncMap(priority: priority) { [weak self] typedTrackedEvent in
+            .asyncMap(
+                bufferSize: configuration.bufferSize,
+                prefetch: configuration.prefetch,
+                whenFull: configuration.whenFull,
+                priority: configuration.priority
+            ) { [weak self] typedTrackedEvent in
                 await self?.performSerialCancellableOperation(
                     registration: registration,
                     typedTrackedEvent: typedTrackedEvent,

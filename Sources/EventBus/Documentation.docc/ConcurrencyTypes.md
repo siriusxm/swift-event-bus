@@ -88,6 +88,28 @@ struct PlaybackQueueService: Sendable {
 }
 ```
 
+### Configuring the serial buffer
+
+Each `.serial` handler has a Combine buffer for events waiting to be handled. A bare `.serial` declaration limits the buffer to `1024` pending events per handler, with `.keepFull` for `prefetch` and `.dropNewest` for `whenFull`. A smaller buffer limits the memory used by pending events. A larger buffer can absorb longer bursts, but events may wait longer while the handler processes them one at a time.
+
+Set `bufferSize`, `prefetch`, or `whenFull` directly on the handler’s `.serial` declaration. Omitted arguments use their defaults.
+
+```swift
+@RequestResponseHandlerTypes
+enum PersistPlaybackPosition: RequestResponsePayloadHandler {
+    typealias RequestPayload = PlaybackPosition
+    static let concurrencyType: EventBus.ConcurrencyType = .serial(
+        bufferSize: 64,
+        prefetch: .byRequest,
+        whenFull: .dropOldest
+    )
+}
+```
+
+These arguments are passed to Combine's `buffer(size:prefetch:whenFull:)` operator. The example pairs `.byRequest` with `.dropOldest` so the buffer can keep the latest playback position updates during a burst. With `.keepFull`, the bus can drop incoming events before they reach the buffer when the subscription runs out of demand. The `whenFull` policy applies only to events that reach the buffer.
+
+A `sendAndWait` call for a dropped request throws `EventBusError.timeoutError` if it receives no matching response or error before its timeout.
+
 ### Cancelling serial handlers by EventType
 
 For `.parallel` and `.restart` concurrency types, cancelling events by `EventType` by calling `cancelHandlers(for:)` is straightforward because any previously invoked event that is still being handled can be uniformly cancelled. For `.serial` handlers, however, there is a nuance that events can be queued as well as being currently handled. Since any number of concurrent tasks can send events and cancellation requests into the `EventBus`, the internal details of serial cancellation matter.
