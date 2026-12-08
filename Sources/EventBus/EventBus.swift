@@ -29,9 +29,10 @@ public final class EventBus: Sendable {
 
     /// Execution modes for handlers
     ///
-    /// - **serial**: This type of execution will run a handler instance right after the previous instance finishes. Only
-    /// one instance runs at a time. Its buffer defaults to a size of 1024, `.keepFull` prefetching, and dropping the newest
-    /// event when full.
+    /// - **serial**: This type of execution will run one event at a time for each handler.
+    /// If more events come while a handling instance is running, this type will queue pending events in a buffer,
+    /// spawning one new handling instance right after the previous instance finishes.
+    /// Its buffer defaults to a size of 1024, `.keepFull` prefetching, and dropping the newest event when full.
     /// - **parallel**: This type of execution will run any number of handler instances in parallel.
     /// Several instances run at the same time.
     /// - **restart**: This type of execution will cancel a running handler instance before running a new instance.
