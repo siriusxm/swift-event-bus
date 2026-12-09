@@ -88,6 +88,52 @@ struct PlaybackQueueService: Sendable {
 }
 ```
 
+### Configuring the serial buffer
+
+Each `.serial` handler has a Combine buffer for events waiting to be handled. A bare `.serial` declaration limits the buffer to `1024` pending events per handler, with `.keepFull` for `prefetch` and `.dropNewest` for `whenFull`. A smaller buffer limits the memory used by pending events. A larger buffer can absorb longer bursts, but events may wait longer while the handler processes them one at a time.
+
+Set `bufferSize`, `prefetch`, or `whenFull` directly on the handler’s `.serial` declaration. Omitted arguments use their defaults.
+
+```swift
+@RequestResponseHandlerTypes
+enum PersistPlaybackPosition: RequestResponsePayloadHandler {
+    typealias RequestPayload = PlaybackPosition
+    static let concurrencyType: EventBus.ConcurrencyType = .serial(
+        bufferSize: 64,
+        prefetch: .byRequest,
+        whenFull: .dropOldest
+    )
+}
+```
+
+The `EventBus` passes these arguments to Combine's `buffer(size:prefetch:whenFull:)` operator. The `prefetch` strategy controls when the buffer requests events from the bus. The `bufferSize` limits how many events that reach the buffer can wait for the handler, and `whenFull` controls what happens when an event arrives at a full buffer.
+
+With `.keepFull`, the buffer requests enough events to fill itself when it subscribes and asks for more as events leave the buffer. Once the bus has delivered all the events the buffer requested, it can drop additional events for that handler until the buffer asks for more. The `whenFull` policy applies only to events that reach the buffer.
+
+The example pairs `.byRequest` with `.dropOldest` so the buffer can keep the latest playback position updates during a burst.
+
+A `sendAndWait` call for a dropped request throws `EventBusError.timeoutError` if it receives no matching response or error before its timeout.
+
+### Distinguishing custom overflow policies
+
+In most cases, creating a custom overflow policy for a serial handler will be a specialized case that you will declare once with its handler. But if your application processes serial policies outside of the `EventBus` and needs to tell otherwise identical configurations apart, you can use a policy ID for Hashable/Equatable conformance. For example, a diagnostic report that groups handlers by buffer settings might give each `.customError` policy a separate row.
+
+Serial configurations compare and hash by buffer size, prefetch strategy, and overflow strategy case. Two configurations with the same settings and different `.customError` closures compare equal.
+
+To keep separate entries, wrap the mode with an ID for the policy. For example, given a `playbackMode` and a `downloadMode` with different `.customError` closures, assign a different ID to each policy.
+
+```swift
+struct HandlerModeKey: Hashable {
+    let mode: EventBus.ConcurrencyType
+    let errorPolicyID: String
+}
+
+let playbackKey = HandlerModeKey(mode: playbackMode, errorPolicyID: "playback")
+let downloadKey = HandlerModeKey(mode: downloadMode, errorPolicyID: "download")
+```
+
+Swift uses both properties for equality and hashing. Use the same ID for closures that represent the same policy. The wrapper is for keys in your application's own sets and dictionaries.
+
 ### Cancelling serial handlers by EventType
 
 For `.parallel` and `.restart` concurrency types, cancelling events by `EventType` by calling `cancelHandlers(for:)` is straightforward because any previously invoked event that is still being handled can be uniformly cancelled. For `.serial` handlers, however, there is a nuance that events can be queued as well as being currently handled. Since any number of concurrent tasks can send events and cancellation requests into the `EventBus`, the internal details of serial cancellation matter.
