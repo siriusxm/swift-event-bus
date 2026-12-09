@@ -79,6 +79,32 @@ struct SerialBufferConfigurationTests {
     }
 
     @Test
+    func serialConfigurationEqualityAndHashingUseResolvedSettings() {
+        let defaults: EventBus.ConcurrencyType = .serial
+        let explicitDefaults: EventBus.ConcurrencyType = .serial(
+            bufferSize: 1024,
+            prefetch: .keepFull,
+            whenFull: .dropNewest
+        )
+
+        #expect(defaults == explicitDefaults)
+        #expect(Set([defaults, explicitDefaults, .parallel, .restart]).count == 3)
+        #expect(defaults != .serial(bufferSize: 1))
+        #expect(defaults != .serial(prefetch: .byRequest))
+        #expect(defaults != .serial(whenFull: .dropOldest))
+    }
+
+    @Test
+    func serialCustomErrorStrategiesCompareByCase() {
+        let first: EventBus.ConcurrencyType = .serial(whenFull: .customError { fatalError("First overflow") })
+        let second: EventBus.ConcurrencyType = .serial(whenFull: .customError { fatalError("Second overflow") })
+
+        #expect(first == second)
+        #expect(Set([first, second]).count == 1)
+        #expect(first != .serial)
+    }
+
+    @Test
     func primitiveSerialHandlerCanDropNewestBufferedEvent() async {
         let eventBus = EventBus()
         let suspendedOperations = [

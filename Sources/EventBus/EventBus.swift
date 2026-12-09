@@ -37,6 +37,9 @@ public final class EventBus: Sendable {
     /// Several instances run at the same time.
     /// - **restart**: This type of execution will cancel a running handler instance before running a new instance.
     /// Only one instance runs at a time.
+    ///
+    /// Serial values compare and hash by buffer size, prefetch strategy, and overflow strategy case.
+    /// Two `.customError` closures are treated as the same overflow strategy.
     public enum ConcurrencyType: Sendable {
         /// Serial handler execution with configurable Combine buffering.
         ///
@@ -75,5 +78,48 @@ public final class EventBus: Sendable {
     ) {
         self.eventBusLogger = eventBusLogger
         self.defaultTimeout = defaultTimeout
+    }
+}
+
+extension EventBus.ConcurrencyType: Hashable {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.comparisonKey == rhs.comparisonKey
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(comparisonKey)
+    }
+
+    private var comparisonKey: ComparisonKey {
+        switch self {
+        case let .serial(bufferSize, prefetch, whenFull):
+            .serial(bufferSize: bufferSize, prefetch: prefetch, whenFull: OverflowStrategyKind(whenFull))
+        case .parallel:
+            .parallel
+        case .restart:
+            .restart
+        }
+    }
+
+    private enum ComparisonKey: Hashable {
+        case serial(bufferSize: Int, prefetch: Publishers.PrefetchStrategy, whenFull: OverflowStrategyKind)
+        case parallel
+        case restart
+    }
+
+    private enum OverflowStrategyKind: Hashable {
+        case dropNewest
+        case dropOldest
+        case customError
+        case unknown
+
+        init(_ strategy: Publishers.BufferingStrategy<Never>) {
+            switch strategy {
+            case .dropNewest: self = .dropNewest
+            case .dropOldest: self = .dropOldest
+            case .customError: self = .customError
+            @unknown default: self = .unknown
+            }
+        }
     }
 }

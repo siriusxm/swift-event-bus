@@ -11,10 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial event bus implementation.
 - Made serial handler buffer size, prefetching, and full-buffer strategy configurable.
 
+### Changed
+
+- An inferred `EventBus.ConcurrencyType.serial` expression can be ambiguous. See the [migration notes](Documentation/Releases/1.0.0-beta.2.md#migrating-existing-concurrency-modes) for fixes.
+
 ### Fixed
 - Corrected the GitHub Pages base path so the DocC documentation loads its assets.
 - Cancelled pending serial handler invocations when cancelling by event type.
-- Enforced the default serial buffer limit of 1,024 pending events per handler. Previously, a second buffer could retain events beyond that limit.
+- Enforced the configured serial buffer limit. By default, each serial handler can queue up to 1,024 pending events.
 
 <!--
 When cutting a release, move the Unreleased entries under a new version

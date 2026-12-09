@@ -106,9 +106,33 @@ enum PersistPlaybackPosition: RequestResponsePayloadHandler {
 }
 ```
 
-These arguments are passed to Combine's `buffer(size:prefetch:whenFull:)` operator. The example pairs `.byRequest` with `.dropOldest` so the buffer can keep the latest playback position updates during a burst. With `.keepFull`, the bus can drop incoming events before they reach the buffer when the subscription runs out of demand. The `whenFull` policy applies only to events that reach the buffer.
+The `EventBus` passes these arguments to Combine's `buffer(size:prefetch:whenFull:)` operator. The `prefetch` strategy controls when the buffer requests events from the bus. The `bufferSize` limits how many events that reach the buffer can wait for the handler, and `whenFull` controls what happens when an event arrives at a full buffer.
+
+With `.keepFull`, the buffer requests enough events to fill itself when it subscribes and asks for more as events leave the buffer. Once the bus has delivered all the events the buffer requested, it can drop additional events for that handler until the buffer asks for more. The `whenFull` policy applies only to events that reach the buffer.
+
+The example pairs `.byRequest` with `.dropOldest` so the buffer can keep the latest playback position updates during a burst.
 
 A `sendAndWait` call for a dropped request throws `EventBusError.timeoutError` if it receives no matching response or error before its timeout.
+
+### Distinguishing custom overflow policies
+
+In most cases, creating a custom overflow policy for a serial handler will be a specialized case that you will declare once with its handler. But if your application processes serial policies outside of the `EventBus` and needs to tell otherwise identical configurations apart, you can use a policy ID for Hashable/Equatable conformance. For example, a diagnostic report that groups handlers by buffer settings might give each `.customError` policy a separate row.
+
+Serial configurations compare and hash by buffer size, prefetch strategy, and overflow strategy case. Two configurations with the same settings and different `.customError` closures compare equal.
+
+To keep separate entries, wrap the mode with an ID for the policy. For example, given a `playbackMode` and a `downloadMode` with different `.customError` closures, assign a different ID to each policy.
+
+```swift
+struct HandlerModeKey: Hashable {
+    let mode: EventBus.ConcurrencyType
+    let errorPolicyID: String
+}
+
+let playbackKey = HandlerModeKey(mode: playbackMode, errorPolicyID: "playback")
+let downloadKey = HandlerModeKey(mode: downloadMode, errorPolicyID: "download")
+```
+
+Swift uses both properties for equality and hashing. Use the same ID for closures that represent the same policy. The wrapper is for keys in your application's own sets and dictionaries.
 
 ### Cancelling serial handlers by EventType
 
