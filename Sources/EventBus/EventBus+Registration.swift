@@ -36,7 +36,7 @@ public extension EventBus {
     ) -> EventBusHandlerID {
         switch concurrencyType {
         case .parallel:
-            handlerManager.addParallelTrackedBusEventHandler(
+            return handlerManager.addParallelTrackedBusEventHandler(
                 trackedBusEventHandler,
                 eventBus: self,
                 eventType: eventType,
@@ -44,17 +44,23 @@ public extension EventBus {
                 serviceName: serviceName
             )
 
-        case .serial:
-            handlerManager.addSerialTrackedBusEventHandler(
+        case let .serial(bufferSize, prefetch, whenFull):
+            let configuration = SerialHandlerConfiguration(
+                bufferSize: bufferSize,
+                prefetch: prefetch,
+                whenFull: whenFull,
+                priority: priority
+            )
+            return handlerManager.addSerialTrackedBusEventHandler(
                 trackedBusEventHandler,
                 eventBus: self,
                 eventType: eventType,
-                priority: priority,
+                configuration: configuration,
                 serviceName: serviceName
             )
 
         case .restart:
-            handlerManager.addRestartTrackedBusEventHandler(
+            return handlerManager.addRestartTrackedBusEventHandler(
                 trackedBusEventHandler,
                 eventBus: self,
                 eventType: eventType,
@@ -82,7 +88,7 @@ public extension EventBus {
     ) -> EventBusHandlerID {
         switch concurrencyType {
         case .parallel:
-            handlerManager.addParallelEventHandler(
+            return handlerManager.addParallelEventHandler(
                 handler,
                 eventBus: self,
                 eventType: eventType,
@@ -90,17 +96,23 @@ public extension EventBus {
                 serviceName: serviceName
             )
 
-        case .serial:
-            handlerManager.addSerialEventHandler(
+        case let .serial(bufferSize, prefetch, whenFull):
+            let configuration = SerialHandlerConfiguration(
+                bufferSize: bufferSize,
+                prefetch: prefetch,
+                whenFull: whenFull,
+                priority: priority
+            )
+            return handlerManager.addSerialEventHandler(
                 handler,
                 eventBus: self,
                 eventType: eventType,
-                priority: priority,
+                configuration: configuration,
                 serviceName: serviceName
             )
 
         case .restart:
-            handlerManager.addRestartEventHandler(
+            return handlerManager.addRestartEventHandler(
                 handler,
                 eventBus: self,
                 eventType: eventType,

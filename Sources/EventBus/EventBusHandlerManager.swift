@@ -131,13 +131,13 @@ extension EventBusHandlerManager {
         _ handler: @escaping EventBus.Handler<Payload>,
         eventBus: EventBus,
         eventType: EventType,
-        priority: TaskPriority? = nil,
+        configuration: EventBus.SerialHandlerConfiguration,
         serviceName: ServiceName
     ) -> EventBusHandlerID {
         addHandler(
             cancellable: eventBus.attachSerialHandler(
                 eventType,
-                priority: priority,
+                configuration: configuration,
                 handler: handler
             ),
             eventType: eventType,
@@ -149,13 +149,13 @@ extension EventBusHandlerManager {
         _ handler: @escaping EventBus.TrackedBusEventHandler<EventType, Payload>,
         eventBus: EventBus,
         eventType: EventType,
-        priority: TaskPriority? = nil,
+        configuration: EventBus.SerialHandlerConfiguration,
         serviceName: ServiceName
     ) -> EventBusHandlerID {
         addHandler(
             cancellable: eventBus.attachSerialTrackedBusEventHandler(
                 eventType,
-                priority: priority,
+                configuration: configuration,
                 handler: handler
             ),
             eventType: eventType,
