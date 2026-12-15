@@ -262,7 +262,9 @@ Protocol functions involved are event initializers and send/sendAndWait variatio
 - `send`
 - `sendAndWaitForResponse`
 
-First apply `@BusEventPayloadInit` to the payload initializer. Then apply the matching `*PayloadAndTypes` macro to the event or handler. String names must match the initializer's external parameter labels and declaration order. For an unlabeled parameter, use its local name. All listed arguments remain required by generated event and handler conveniences, even when the payload initializer supplies a default value. This is required because swift's macro generation technology is limited and doesn't allow us to introspect the payload type's initializer directly from the event declarations where it's used.
+First apply `@BusEventPayloadInit` to the payload initializer. Then apply the matching `*PayloadAndTypes` macro to the event or handler. String names must match the initializer's external parameter labels and declaration order. For an unlabeled parameter, use its local name. Callers pass every parameter listed as a string, including parameters with initializer defaults. A handler's `response:` list can also supply values using `.derived` bindings. See <doc:EventGuide#Deriving-response-payload-fields> for details.
+
+Sometimes you want to build just the payload as opposed to the entire event, for example to create the result of a payload handler. To build just the payload, call `payload(...)` on a simple event or for a handler response, `requestPayload(...)` for a request, or `triggerPayload(...)` for a trigger. The generated event builders and send helpers use those same factories.
 
 `@BusEventPayloadInit` supports non-async, non-throwing, non-failable initializers without variadic parameters. It supports unlabeled parameters, separate external and local names, and some escaped labels such as `repeat`.
 
@@ -335,6 +337,51 @@ enum CustomerDinner: RequestResponsePayloadHandler {
     }
 }
 ```
+
+#### Deriving response payload fields
+
+Use `.derived("label", from: source)` in a handler macro's `response:` list to store an internal EventBus event type ID in the response payload. For example, when several linked handlers publish the same response event type, you can store the trigger's ID in the payload so a test can tell which trigger type produced the result.
+
+The first argument to `.derived` names an initializer parameter that accepts an `ObjectIdentifier`. Use the external label or the local name if the initializer parameter is unlabeled. Use a string literal or `.parameter("label")` for a value the caller supplies. List all entries in initializer order.
+
+Pass one of these source cases directly to `.derived`.
+
+| Source | Value | Supported handler macros |
+| --- | --- | --- |
+| `.handlerRequestID` | The handler's `requestID` | `@RequestResponseHandlerPayloadAndTypes` |
+| `.handlerResponseID` | The handler's `responseID` | `@ResponseHandlerPayloadAndTypes`, `@RequestResponseHandlerPayloadAndTypes` |
+| `.triggerEventType` | The handler's `TriggerEvent.eventType` | `@ResponseHandlerPayloadAndTypes`, `@LinkedEventHandlerPayloadAndTypes` |
+| `.responseEventType` | The linked handler's `ResponseEvent.eventType` | `@LinkedEventHandlerPayloadAndTypes` |
+
+```swift
+struct DinnerResult {
+    let sourceID: ObjectIdentifier
+    let message: String
+
+    @BusEventPayloadInit
+    init(sourceID: ObjectIdentifier, message: String) {
+        self.sourceID = sourceID
+        self.message = message
+    }
+}
+
+enum DinnerRequested: SimpleBusEventType {}
+
+enum DinnerPrepared: SimpleBusEventType {
+    typealias Payload = DinnerResult
+}
+
+@LinkedEventHandlerPayloadAndTypes(response: [.derived("sourceID", from: .triggerEventType), "message"])
+enum PrepareDinner: LinkedEventPayloadHandler {
+    typealias TriggerEvent = DinnerRequested
+    typealias ResponseEvent = DinnerPrepared
+}
+
+let payload = PrepareDinner.payload(message: "Dinner is ready")
+let response = PrepareDinner.response(message: "Dinner is ready")
+```
+
+Both calls put `DinnerRequested.eventType` in `sourceID`. When the `response:` list contains only `.derived` entries, the macro supplies every initializer argument and the caller uses `payload()` or `response()`.
 
 ### Decoupled Internal Observers
 

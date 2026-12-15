@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial event bus implementation.
 - Made serial handler buffer size, prefetching, and full-buffer strategy configurable.
+- Added payload factories to event macros and support for deriving response payload fields from event identifiers.
 
 ### Changed
 
