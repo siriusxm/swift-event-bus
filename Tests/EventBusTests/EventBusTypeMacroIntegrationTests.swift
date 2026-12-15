@@ -32,6 +32,32 @@ extension MacroSimpleEvent.TrackedEvent {
     }
 }
 
+enum MacroPayloadShadowing {
+    typealias Payload = String
+    typealias RequestPayload = String
+    typealias ResponsePayload = String
+    typealias TriggerEventPayload = String
+
+    @SimpleBusEventTypes
+    enum TypesOnly: SimpleBusEventType {}
+
+    @SimpleBusEventPayloadAndTypes
+    final class PayloadAndTypes: SimpleBusEventType {}
+
+    @SimpleBusEventTypes
+    protocol EventProtocol: SimpleBusEventType {}
+
+    enum ProtocolEvent: EventProtocol {}
+
+    @RequestResponseHandlerTypes
+    enum RequestResponseHandler: RequestResponsePayloadHandler {}
+
+    @ResponseHandlerPayloadAndTypes
+    enum ResponseHandler: ResponsePayloadHandler {
+        typealias TriggerEvent = TypesOnly
+    }
+}
+
 enum MacroResponseTriggerEvent: SimpleBusEventType {
     typealias Payload = Void
 }
@@ -48,7 +74,9 @@ struct MacroSimplePayload {
 }
 
 @SimpleBusEventPayloadAndTypes("message", "count")
-enum MacroPayloadDrivenEvent: SimpleBusEventType {
+enum MacroPayloadDrivenEvent: SimpleBusEventType {}
+
+extension MacroPayloadDrivenEvent {
     typealias Payload = MacroSimplePayload
 }
 
@@ -263,6 +291,19 @@ struct EventBusTypeMacroIntegrationTests {
         )
 
         #expect(trackedEvent.macroSimpleMarker() == "simple macro alias works")
+    }
+
+    @Test
+    func trackedAliasesUseDefaultVoidPayloadsInAShadowingScope() {
+        let voidTrackedEvent = TrackedBusEvent<ObjectIdentifier, Void>.self
+
+        #expect(MacroPayloadShadowing.TypesOnly.TrackedEvent.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.PayloadAndTypes.TrackedEvent.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.ProtocolEvent.TrackedEvent.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.RequestResponseHandler.TrackedRequest.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.RequestResponseHandler.TrackedResponse.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.ResponseHandler.TrackedTriggerEvent.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.ResponseHandler.TrackedResponse.self == voidTrackedEvent)
     }
 
     @Test
