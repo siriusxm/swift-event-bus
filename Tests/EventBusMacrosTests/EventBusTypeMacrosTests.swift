@@ -196,19 +196,19 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, MyHandler.ResponsePayload>
 
                 // swiftlint:disable:next function_parameter_count
-                static func event(message: TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`message`, count: TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`count`) -> TriggerEvent.Event {
-                    event(payload: TriggerEventPayload._eventBusPayloadInit(message: message, count: count))
+                static func event(message: MyHandler.TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`message`, count: MyHandler.TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`count`) -> TriggerEvent.Event {
+                    event(payload: MyHandler.TriggerEventPayload._eventBusPayloadInit(message: message, count: count))
                 }
 
                 // swiftlint:disable:next function_parameter_count
                 static func sendAndWaitForResponse(
                     inputEvent: AnyTrackedBusEventType,
-                    message: TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`message`, count: TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`count`,
+                    message: MyHandler.TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`message`, count: MyHandler.TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`count`,
                     timeout: Duration? = nil
                 ) async throws -> TrackedResponse? {
                     try await sendAndWaitForResponse(
                         inputEvent: inputEvent,
-                        payload: TriggerEventPayload._eventBusPayloadInit(message: message, count: count),
+                        payload: MyHandler.TriggerEventPayload._eventBusPayloadInit(message: message, count: count),
                         timeout: timeout
                     )
                 }
@@ -216,12 +216,12 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 // swiftlint:disable:next function_parameter_count
                 static func sendAndWaitForResponse(
                     eventBus: EventBus,
-                    message: TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`message`, count: TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`count`,
+                    message: MyHandler.TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`message`, count: MyHandler.TriggerEventPayload._EventBusPayloadInitMetadata_message_count.`count`,
                     timeout: Duration? = nil
                 ) async throws -> TrackedResponse {
                     try await sendAndWaitForResponse(
                         eventBus: eventBus,
-                        payload: TriggerEventPayload._eventBusPayloadInit(message: message, count: count),
+                        payload: MyHandler.TriggerEventPayload._eventBusPayloadInit(message: message, count: count),
                         timeout: timeout
                     )
                 }
@@ -330,29 +330,29 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, MyHandler.ResponsePayload>
 
                 // swiftlint:disable:next function_parameter_count
-                static func request(message: RequestPayload._EventBusPayloadInitMetadata_message_count.`message`, count: RequestPayload._EventBusPayloadInitMetadata_message_count.`count`) -> Request {
-                    request(payload: RequestPayload._eventBusPayloadInit(message: message, count: count))
+                static func request(message: MyHandler.RequestPayload._EventBusPayloadInitMetadata_message_count.`message`, count: MyHandler.RequestPayload._EventBusPayloadInitMetadata_message_count.`count`) -> Request {
+                    request(payload: MyHandler.RequestPayload._eventBusPayloadInit(message: message, count: count))
                 }
 
                 // swiftlint:disable:next function_parameter_count
-                static func send(inputEvent: AnyTrackedBusEventType, message: RequestPayload._EventBusPayloadInitMetadata_message_count.`message`, count: RequestPayload._EventBusPayloadInitMetadata_message_count.`count`) async {
-                    await send(inputEvent: inputEvent, payload: RequestPayload._eventBusPayloadInit(message: message, count: count))
+                static func send(inputEvent: AnyTrackedBusEventType, message: MyHandler.RequestPayload._EventBusPayloadInitMetadata_message_count.`message`, count: MyHandler.RequestPayload._EventBusPayloadInitMetadata_message_count.`count`) async {
+                    await send(inputEvent: inputEvent, payload: MyHandler.RequestPayload._eventBusPayloadInit(message: message, count: count))
                 }
 
                 // swiftlint:disable:next function_parameter_count
-                static func send(eventBus: EventBus, message: RequestPayload._EventBusPayloadInitMetadata_message_count.`message`, count: RequestPayload._EventBusPayloadInitMetadata_message_count.`count`) async {
-                    await send(eventBus: eventBus, payload: RequestPayload._eventBusPayloadInit(message: message, count: count))
+                static func send(eventBus: EventBus, message: MyHandler.RequestPayload._EventBusPayloadInitMetadata_message_count.`message`, count: MyHandler.RequestPayload._EventBusPayloadInitMetadata_message_count.`count`) async {
+                    await send(eventBus: eventBus, payload: MyHandler.RequestPayload._eventBusPayloadInit(message: message, count: count))
                 }
 
                 // swiftlint:disable:next function_parameter_count
                 static func sendAndWaitForResponse(
                     inputEvent: AnyTrackedBusEventType,
-                    message: RequestPayload._EventBusPayloadInitMetadata_message_count.`message`, count: RequestPayload._EventBusPayloadInitMetadata_message_count.`count`,
+                    message: MyHandler.RequestPayload._EventBusPayloadInitMetadata_message_count.`message`, count: MyHandler.RequestPayload._EventBusPayloadInitMetadata_message_count.`count`,
                     timeout: Duration? = nil
                 ) async throws -> TrackedResponse? {
                     try await sendAndWaitForResponse(
                         inputEvent: inputEvent,
-                        payload: RequestPayload._eventBusPayloadInit(message: message, count: count),
+                        payload: MyHandler.RequestPayload._eventBusPayloadInit(message: message, count: count),
                         timeout: timeout
                     )
                 }
@@ -360,12 +360,12 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 // swiftlint:disable:next function_parameter_count
                 static func sendAndWaitForResponse(
                     eventBus: EventBus,
-                    message: RequestPayload._EventBusPayloadInitMetadata_message_count.`message`, count: RequestPayload._EventBusPayloadInitMetadata_message_count.`count`,
+                    message: MyHandler.RequestPayload._EventBusPayloadInitMetadata_message_count.`message`, count: MyHandler.RequestPayload._EventBusPayloadInitMetadata_message_count.`count`,
                     timeout: Duration? = nil
                 ) async throws -> TrackedResponse {
                     try await sendAndWaitForResponse(
                         eventBus: eventBus,
-                        payload: RequestPayload._eventBusPayloadInit(message: message, count: count),
+                        payload: MyHandler.RequestPayload._eventBusPayloadInit(message: message, count: count),
                         timeout: timeout
                     )
                 }
@@ -397,8 +397,8 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, MyHandler.ResponsePayload>
 
                 // swiftlint:disable:next function_parameter_count
-                static func response(status: ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Response {
-                    response(payload: ResponsePayload._eventBusPayloadInit(status: status))
+                static func response(status: MyHandler.ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Response {
+                    response(payload: MyHandler.ResponsePayload._eventBusPayloadInit(status: status))
                 }
             }
             """,
@@ -427,8 +427,8 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, MyHandler.ResponsePayload>
 
                 // swiftlint:disable:next function_parameter_count
-                static func response(status: ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Response {
-                    response(payload: ResponsePayload._eventBusPayloadInit(status: status))
+                static func response(status: MyHandler.ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Response {
+                    response(payload: MyHandler.ResponsePayload._eventBusPayloadInit(status: status))
                 }
             }
             """,
@@ -457,19 +457,19 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, ReportLunch.ResponseEvent.Payload>
 
                 // swiftlint:disable:next function_parameter_count
-                static func event(startTime: TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`) -> TriggerEvent.Event {
-                    TriggerEvent.event(payload: TriggerEventPayload._eventBusPayloadInit(startTime: startTime))
+                static func event(startTime: ReportLunch.TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`) -> TriggerEvent.Event {
+                    TriggerEvent.event(payload: ReportLunch.TriggerEventPayload._eventBusPayloadInit(startTime: startTime))
                 }
 
                 // swiftlint:disable:next function_parameter_count
                 static func sendAndWaitForResponse(
                     inputEvent: AnyTrackedBusEventType,
-                    startTime: TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`,
+                    startTime: ReportLunch.TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`,
                     timeout: Duration? = nil
                 ) async throws -> TrackedResponse? {
                     try await sendAndWaitForResponse(
                         inputEvent: inputEvent,
-                        payload: TriggerEventPayload._eventBusPayloadInit(startTime: startTime),
+                        payload: ReportLunch.TriggerEventPayload._eventBusPayloadInit(startTime: startTime),
                         timeout: timeout
                     )
                 }
@@ -477,19 +477,19 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 // swiftlint:disable:next function_parameter_count
                 static func sendAndWaitForResponse(
                     eventBus: EventBus,
-                    startTime: TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`,
+                    startTime: ReportLunch.TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`,
                     timeout: Duration? = nil
                 ) async throws -> TrackedResponse {
                     try await sendAndWaitForResponse(
                         eventBus: eventBus,
-                        payload: TriggerEventPayload._eventBusPayloadInit(startTime: startTime),
+                        payload: ReportLunch.TriggerEventPayload._eventBusPayloadInit(startTime: startTime),
                         timeout: timeout
                     )
                 }
 
                 // swiftlint:disable:next function_parameter_count
-                static func response(summary: ResponseEvent.Payload._EventBusPayloadInitMetadata_summary.`summary`) -> ResponseEvent.Event {
-                    ResponseEvent.event(payload: ResponseEvent.Payload._eventBusPayloadInit(summary: summary))
+                static func response(summary: ReportLunch.ResponseEvent.Payload._EventBusPayloadInitMetadata_summary.`summary`) -> ResponseEvent.Event {
+                    ResponseEvent.event(payload: ReportLunch.ResponseEvent.Payload._eventBusPayloadInit(summary: summary))
                 }
             }
             """,
