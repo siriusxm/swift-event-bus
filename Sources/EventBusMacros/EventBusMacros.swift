@@ -198,11 +198,12 @@ private func arrayParameterNames(from attribute: AttributeSyntax, label: String,
 
 /// Builds the typed `response(...)` convenience that unpacks the `ResponsePayload` fields, mirroring the
 /// request/trigger `event(...)`/`request(...)` builders. Returns no members when no response parameters are given.
-private func responsePayloadBuilder(for responseParameterNames: [String], payloadType: String) -> [DeclSyntax] {
+private func responsePayloadBuilder(for responseParameterNames: [String], handlerType: String) -> [DeclSyntax] {
     guard !responseParameterNames.isEmpty, responseParameterNames != ["payload"] else {
         return []
     }
 
+    let payloadType = "\(handlerType).ResponsePayload"
     let metadataTypeName = metadataName(for: responseParameterNames)
     let signature = responseParameterNames
         .map { "\($0.sourceIdentifier): \(payloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
@@ -214,14 +215,15 @@ private func responsePayloadBuilder(for responseParameterNames: [String], payloa
     return ["""
     // swiftlint:disable:next function_parameter_count
     static func response(\(raw: signature)) -> Response {
-        response(payload: \(raw: payloadType)._eventBusPayloadInit(\(raw: payloadArguments)))
+        Self.response(payload: Self.ResponsePayload._eventBusPayloadInit(\(raw: payloadArguments)))
     }
     """]
 }
 
 private func enclosingTypeReference(for declaration: some DeclGroupSyntax) -> String {
-    // Protocol associated types need a Self base, but class type aliases cannot use covariant Self.
-    if declaration.is(ProtocolDeclSyntax.self) {
+    // Class type aliases cannot use covariant Self. Value types can use Self even when
+    // their declared name is also used by one of the generated aliases.
+    if declaration.is(ProtocolDeclSyntax.self) || declaration.is(EnumDeclSyntax.self) || declaration.is(StructDeclSyntax.self) {
         return "Self"
     }
     return declaration.asProtocol(NamedDeclSyntax.self)?.name.trimmedDescription
@@ -276,19 +278,19 @@ public struct SimpleBusEventPayloadAndTypesMacro: MemberMacro {
             """
             // swiftlint:disable:next function_parameter_count
             static func event(\(raw: signature)) -> Event {
-                event(payload: \(raw: payloadType)._eventBusPayloadInit(\(raw: payloadArguments)))
+                Self.event(payload: Self.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """,
             """
             // swiftlint:disable:next function_parameter_count
             static func send(inputEvent: AnyTrackedBusEventType, \(raw: signature)) async {
-                await send(inputEvent: inputEvent, payload: \(raw: payloadType)._eventBusPayloadInit(\(raw: payloadArguments)))
+                await Self.send(inputEvent: inputEvent, payload: Self.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """,
             """
             // swiftlint:disable:next function_parameter_count
             static func send(eventBus: EventBus, \(raw: signature)) async {
-                await send(eventBus: eventBus, payload: \(raw: payloadType)._eventBusPayloadInit(\(raw: payloadArguments)))
+                await Self.send(eventBus: eventBus, payload: Self.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """,
         ]
@@ -345,7 +347,7 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func event(\(raw: signature)) -> TriggerEvent.Event {
-                event(payload: \(raw: triggerPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)))
+                Self.event(payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
             members.append("""
@@ -355,9 +357,9 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse? {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     inputEvent: inputEvent,
-                    payload: \(raw: triggerPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
@@ -369,16 +371,16 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     eventBus: eventBus,
-                    payload: \(raw: triggerPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
             """)
         }
 
-        members.append(contentsOf: responsePayloadBuilder(for: responseParameterNames, payloadType: responsePayloadType))
+        members.append(contentsOf: responsePayloadBuilder(for: responseParameterNames, handlerType: handlerType))
 
         return members
     }
@@ -415,19 +417,19 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func request(\(raw: signature)) -> Request {
-                request(payload: \(raw: requestPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)))
+                Self.request(payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func send(inputEvent: AnyTrackedBusEventType, \(raw: signature)) async {
-                await send(inputEvent: inputEvent, payload: \(raw: requestPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)))
+                await Self.send(inputEvent: inputEvent, payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func send(eventBus: EventBus, \(raw: signature)) async {
-                await send(eventBus: eventBus, payload: \(raw: requestPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)))
+                await Self.send(eventBus: eventBus, payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
             members.append("""
@@ -437,9 +439,9 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse? {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     inputEvent: inputEvent,
-                    payload: \(raw: requestPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
@@ -451,16 +453,16 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     eventBus: eventBus,
-                    payload: \(raw: requestPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
             """)
         }
 
-        members.append(contentsOf: responsePayloadBuilder(for: responseParameterNames, payloadType: responsePayloadType))
+        members.append(contentsOf: responsePayloadBuilder(for: responseParameterNames, handlerType: handlerType))
 
         return members
     }
@@ -541,7 +543,7 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func event(\(raw: signature)) -> TriggerEvent.Event {
-                TriggerEvent.event(payload: \(raw: triggerPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)))
+                Self.TriggerEvent.event(payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
             members.append("""
@@ -551,9 +553,9 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse? {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     inputEvent: inputEvent,
-                    payload: \(raw: triggerPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
@@ -565,9 +567,9 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     eventBus: eventBus,
-                    payload: \(raw: triggerPayloadType)._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
@@ -586,7 +588,7 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func response(\(raw: signature)) -> ResponseEvent.Event {
-                ResponseEvent.event(payload: \(raw: responsePayloadType)._eventBusPayloadInit(\(raw: payloadArguments)))
+                Self.ResponseEvent.event(payload: Self.ResponseEvent.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
         }
