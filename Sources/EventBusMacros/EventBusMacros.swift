@@ -144,27 +144,33 @@ private func payloadInitializerHelperDeclaration(for initializer: InitializerDec
         """
 }
 
+private func validateDistinctParameterNames(
+    _ names: [String],
+    macroName: String,
+    label: String? = nil
+) throws -> [String] {
+    var seen = Set<String>()
+    for name in names {
+        guard seen.insert(name).inserted else {
+            let list = label.map { " in `\($0):`" } ?? ""
+            throw EventBusMacroError(description: "@\(macroName) lists payload parameter `\(name)` more than once\(list).")
+        }
+    }
+    return names
+}
+
 private func parameterNames(from attribute: AttributeSyntax, macroName: String) throws -> [String] {
     guard let arguments = attribute.arguments?.as(LabeledExprListSyntax.self) else {
         return []
     }
-    guard !arguments.isEmpty else {
-        return []
-    }
 
-    return try arguments.map { argument in
+    let names = try arguments.map { argument in
         guard argument.label == nil else {
             throw EventBusMacroError(description: "@\(macroName) accepts only unlabeled string parameter names, like `@\(macroName)(\"query\", \"limit\")`.")
         }
-        guard let stringLiteral = argument.expression.as(StringLiteralExprSyntax.self),
-              stringLiteral.segments.count == 1,
-              case let .stringSegment(segment)? = stringLiteral.segments.first
-        else {
-            throw EventBusMacroError(description: "@\(macroName) parameters must be simple string literals.")
-        }
-
-        return segment.content.text
+        return try stringLiteralValue(argument.expression, macroName: macroName)
     }
+    return try validateDistinctParameterNames(names, macroName: macroName)
 }
 
 private func stringLiteralValue(_ expression: ExprSyntax, macroName: String) throws -> String {
@@ -193,7 +199,8 @@ private func arrayParameterNames(from attribute: AttributeSyntax, label: String,
         )
     }
 
-    return try array.elements.map { try stringLiteralValue($0.expression, macroName: macroName) }
+    let names = try array.elements.map { try stringLiteralValue($0.expression, macroName: macroName) }
+    return try validateDistinctParameterNames(names, macroName: macroName, label: label)
 }
 
 /// Builds the typed `response(...)` convenience that unpacks the `ResponsePayload` fields, mirroring the

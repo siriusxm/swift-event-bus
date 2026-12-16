@@ -18,6 +18,10 @@ import EventBus
 import Testing
 
 private enum NamingFixtures {
+    typealias Payload = String
+
+    enum QualifiedEvent: SimpleBusEventType {}
+
     struct Fields {
         let url: String
         let event: Int
@@ -80,6 +84,15 @@ private enum NamingFixtures {
     }
 }
 
+@SimpleBusEventTypes
+fileprivate extension NamingFixtures.QualifiedEvent {}
+
+private extension NamingFixtures.QualifiedEvent.TrackedEvent {
+    func matchesQualifiedEventType() -> Bool {
+        busEvent.eventType == NamingFixtures.QualifiedEvent.eventType
+    }
+}
+
 private extension NamingFixtures.TrackedEvent.TrackedEvent {
     func payloadURL() -> String { busEvent.payload.url }
 }
@@ -97,6 +110,15 @@ struct EventBusMacroNamingTests {
         let event = NamingFixtures.TrackedEvent.event(URL: "https://example.com", event: 2)
         let tracked = NamingFixtures.TrackedEvent.TrackedEvent(busEvent: event, eventBus: EventBus())
         #expect(tracked.payloadURL() == "https://example.com")
+    }
+
+    @Test
+    func qualifiedExtensionMacroUsesTheExtendedEventsDefaultPayload() {
+        let tracked = NamingFixtures.QualifiedEvent.TrackedEvent(
+            busEvent: NamingFixtures.QualifiedEvent.event(),
+            eventBus: EventBus()
+        )
+        #expect(tracked.matchesQualifiedEventType())
     }
 
     @Test

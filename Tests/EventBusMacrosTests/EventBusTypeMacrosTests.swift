@@ -630,6 +630,58 @@ final class EventBusTypeMacrosTests: XCTestCase {
         )
     }
 
+    func testPayloadMacrosRejectRepeatedNamesInTheSameList() {
+        assertMacroExpansion(
+            """
+            @SimpleBusEventPayloadAndTypes("value", "value")
+            enum MyEvent: SimpleBusEventType {}
+
+            @ResponseHandlerPayloadAndTypes(triggerEvent: ["message", "message"])
+            enum ResponseHandler: ResponsePayloadHandler {}
+
+            @RequestResponseHandlerPayloadAndTypes(request: ["amount", "amount"])
+            enum RequestHandler: RequestResponsePayloadHandler {}
+
+            @LinkedEventHandlerPayloadAndTypes(response: ["result", "result"])
+            enum LinkedHandler: LinkedEventPayloadHandler {}
+            """,
+            expandedSource: """
+            enum MyEvent: SimpleBusEventType {}
+            enum ResponseHandler: ResponsePayloadHandler {}
+            enum RequestHandler: RequestResponsePayloadHandler {}
+            enum LinkedHandler: LinkedEventPayloadHandler {}
+            """,
+            diagnostics: [
+                DiagnosticSpec(
+                    message: "@SimpleBusEventPayloadAndTypes lists payload parameter `value` more than once.",
+                    line: 1,
+                    column: 1
+                ),
+                DiagnosticSpec(
+                    message: "@ResponseHandlerPayloadAndTypes lists payload parameter `message` more than once in `triggerEvent:`.",
+                    line: 4,
+                    column: 1
+                ),
+                DiagnosticSpec(
+                    message: "@RequestResponseHandlerPayloadAndTypes lists payload parameter `amount` more than once in `request:`.",
+                    line: 7,
+                    column: 1
+                ),
+                DiagnosticSpec(
+                    message: "@LinkedEventHandlerPayloadAndTypes lists payload parameter `result` more than once in `response:`.",
+                    line: 10,
+                    column: 1
+                ),
+            ],
+            macros: [
+                "SimpleBusEventPayloadAndTypes": SimpleBusEventPayloadAndTypesMacro.self,
+                "ResponseHandlerPayloadAndTypes": ResponseHandlerPayloadAndTypesMacro.self,
+                "RequestResponseHandlerPayloadAndTypes": RequestResponseHandlerPayloadAndTypesMacro.self,
+                "LinkedEventHandlerPayloadAndTypes": LinkedEventHandlerPayloadAndTypesMacro.self,
+            ]
+        )
+    }
+
     func testBusEventPayloadInitRejectsUnsupportedInitializers() {
         let message = "@BusEventPayloadInit requires a non-async, non-throwing, non-failable initializer with no variadic parameters."
         let macros = ["BusEventPayloadInit": BusEventPayloadInitMacro.self]

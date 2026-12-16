@@ -268,7 +268,9 @@ First apply `@BusEventPayloadInit` to the payload initializer. Then apply the ma
 
 Some legal Swift names can still cause a macro expansion to fail. Use a different label if an initializer parameter matches its unqualified type name, as in `String: String`, or qualify the type as in `String: Swift.String`. Use distinct initializer labels and avoid pairs such as `value` and `default_value` when `value` has a default. Escaped names such as `Self`, `Any`, and `await` can also fail. If you need one of these labels, omit the payload macros, construct the payload directly, and pass it using a `payload:` overload.
 
-Event and handler names that shadow library types, such as `EventBus`, and class names that match generated aliases, such as `TrackedEvent`, can also cause type lookup failures.
+Event and handler names that shadow types the macros reference, such as `Event` or `EventBus`, and class names that match generated aliases, such as `TrackedEvent`, can also cause type lookup failures.
+
+If the compiler reports that a type named `_EventBusPayloadInitMetadata_…` is missing, it means the payload type is missing an initializer marked with `@BusEventPayloadInit` that matches the listed parameter names and order. For a `Void` payload, leave the list empty. For a structured payload, check that the initializer is marked with `@BusEventPayloadInit` and that the macro lists each initializer parameter exactly once, in declaration order. To pass a simple value or an existing payload, call the `payload:` overload.
 
 ```swift
 struct DinnerCustomerData {
