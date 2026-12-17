@@ -535,6 +535,7 @@ final class EventBusTypeMacrosTests: XCTestCase {
     }
 
     func testDerivedResponseFieldsAreOnlyPassedToThePayloadInitializer() {
+        let handler = "(Self.self as any RequestResponseEventHandler.Type)"
         assertMacroExpansion(
             """
             @RequestResponseHandlerPayloadAndTypes(response: [
@@ -556,7 +557,7 @@ final class EventBusTypeMacrosTests: XCTestCase {
 
                 // swiftlint:disable:next function_parameter_count
                 static func payload(result: Self.ResponsePayload._EventBusPayloadInitMetadata_input_result_output.`result`) -> Self.ResponsePayload {
-                    Self.ResponsePayload._eventBusPayloadInit(input: Self.requestID, result: result, output: Self.responseID)
+                    Self.ResponsePayload._eventBusPayloadInit(input: \(handler).requestID, result: result, output: \(handler).responseID)
                 }
 
                 // swiftlint:disable:next function_parameter_count
@@ -566,6 +567,29 @@ final class EventBusTypeMacrosTests: XCTestCase {
             }
             """,
             macros: ["RequestResponseHandlerPayloadAndTypes": RequestResponseHandlerPayloadAndTypesMacro.self]
+        )
+    }
+
+    func testExplicitSinglePayloadFieldEmitsOnlyTheFactory() {
+        assertMacroExpansion(
+            """
+            @LinkedEventHandlerPayloadAndTypes(response: [.parameter("payload")])
+            enum Job: LinkedEventPayloadHandler {}
+            """,
+            expandedSource: """
+            enum Job: LinkedEventPayloadHandler {
+
+                typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, Self.TriggerEventPayload>
+
+                typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, Self.ResponseEvent.Payload>
+
+                // swiftlint:disable:next function_parameter_count
+                static func payload(payload: Self.ResponseEvent.Payload._EventBusPayloadInitMetadata_payload.`payload`) -> Self.ResponseEvent.Payload {
+                    Self.ResponseEvent.Payload._eventBusPayloadInit(payload: payload)
+                }
+            }
+            """,
+            macros: ["LinkedEventHandlerPayloadAndTypes": LinkedEventHandlerPayloadAndTypesMacro.self]
         )
     }
 
@@ -884,7 +908,7 @@ final class EventBusTypeMacrosTests: XCTestCase {
             @RequestResponseHandlerPayloadAndTypes(request: ["payload"], response: [])
             enum RequestHandler: RequestResponsePayloadHandler {}
 
-            @LinkedEventHandlerPayloadAndTypes(triggerEvent: ["payload"], response: [.parameter("payload")])
+            @LinkedEventHandlerPayloadAndTypes(triggerEvent: ["payload"], response: ["payload"])
             enum LinkedHandler: LinkedEventPayloadHandler {}
             """,
             expandedSource: """

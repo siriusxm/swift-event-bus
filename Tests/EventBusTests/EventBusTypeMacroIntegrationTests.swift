@@ -265,6 +265,47 @@ enum MacroAllDerivedResponseHandler: ResponsePayloadHandler {
     typealias ResponsePayload = MacroEventIdentifiers
 }
 
+@RequestResponseHandlerPayloadAndTypes(response: [
+    .derived("originID", from: .handlerRequestID),
+    .derived("responseID", from: .handlerResponseID),
+])
+private enum MacroShadowingRequestResponseHandler: RequestResponsePayloadHandler {
+    typealias ResponsePayload = MacroEventIdentifiers
+
+    static let requestID = ObjectIdentifier(String.self)
+    static let responseID = ObjectIdentifier(Int.self)
+}
+
+@ResponseHandlerPayloadAndTypes(response: [
+    .derived("originID", from: .triggerEventType),
+    .derived("responseID", from: .handlerResponseID),
+])
+private enum MacroShadowingResponseHandler: ResponsePayloadHandler {
+    typealias TriggerEvent = MacroResponsePayloadTriggerEvent
+    typealias ResponsePayload = MacroEventIdentifiers
+
+    static let responseID = ObjectIdentifier(Int.self)
+}
+
+private struct MacroSinglePayloadField {
+    let value: String
+
+    @BusEventPayloadInit
+    init(payload: String) {
+        value = payload
+    }
+}
+
+@RequestResponseHandlerPayloadAndTypes(response: [.parameter("payload")])
+private enum MacroSinglePayloadFieldHandler: RequestResponsePayloadHandler {
+    typealias ResponsePayload = MacroSinglePayloadField
+}
+
+@RequestResponseHandlerPayloadAndTypes(response: ["payload"])
+private enum MacroWholePayloadHandler: RequestResponsePayloadHandler {
+    typealias ResponsePayload = String
+}
+
 private extension MacroResponseBuilderHandler.TrackedTriggerEvent {
     func responseBuilderTriggerMessage() -> String { busEvent.payload.message }
 }
@@ -698,6 +739,29 @@ struct EventBusTypeMacroIntegrationTests {
         #expect(linkedResponse.payload.responseID == linkedPayload.responseID)
         #expect(linkedResponse.eventType == MacroOriginResponseEvent.eventType)
         #expect(linkedResponse.eventType != linkedPayload.originID)
+    }
+
+    @Test
+    func derivedIDsMatchTheEventsWhenHandlerPropertiesShadowThem() {
+        let request = MacroShadowingRequestResponseHandler.request()
+        let requestResponse = MacroShadowingRequestResponseHandler.response()
+        let response = MacroShadowingResponseHandler.response()
+
+        #expect(requestResponse.payload.originID == request.eventType)
+        #expect(requestResponse.payload.responseID == requestResponse.eventType)
+        #expect(response.payload.responseID == response.eventType)
+        #expect(response.payload.originID == MacroResponsePayloadTriggerEvent.eventType)
+    }
+
+    @Test
+    func explicitSinglePayloadFieldBuildsThePayloadForTheExistingResponseOverload() {
+        let payload = MacroSinglePayloadFieldHandler.payload(payload: "field value")
+        let response = MacroSinglePayloadFieldHandler.response(payload: payload)
+        let wholePayloadResponse = MacroWholePayloadHandler.response(payload: "whole payload")
+
+        #expect(payload.value == "field value")
+        #expect(response.payload.value == payload.value)
+        #expect(wholePayloadResponse.payload == "whole payload")
     }
 
     @Test

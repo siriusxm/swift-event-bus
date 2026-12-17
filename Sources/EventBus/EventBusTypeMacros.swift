@@ -55,7 +55,8 @@ public enum BusEventPayloadArgument: ExpressibleByStringLiteral, Sendable {
         case responseEventType
     }
 
-    /// A parameter supplied by the caller. A string literal is shorthand for this case.
+    /// A parameter supplied by the caller. Use `.parameter("payload")` as the sole entry in `response:`
+    /// to generate a factory for an initializer field named `payload`. In other cases, a string literal is shorthand.
     case parameter(String)
 
     /// A parameter the helper fills with an `ObjectIdentifier` from the handler.

@@ -215,10 +215,10 @@ private enum DerivedPayloadSource: String {
     case triggerEventType
     case responseEventType
 
-    var expression: String {
+    func expression(handlerProtocol: String) -> String {
         switch self {
-        case .handlerRequestID: "Self.requestID"
-        case .handlerResponseID: "Self.responseID"
+        case .handlerRequestID: "(Self.self as any \(handlerProtocol).Type).requestID"
+        case .handlerResponseID: "(Self.self as any \(handlerProtocol).Type).responseID"
         case .triggerEventType: "Self.TriggerEvent.eventType"
         case .responseEventType: "Self.ResponseEvent.eventType"
         }
@@ -227,11 +227,13 @@ private enum DerivedPayloadSource: String {
 
 private struct PayloadBinding {
     let name: String
-    let source: DerivedPayloadSource?
+    let derivedExpression: String?
+    let isExplicitParameter: Bool
 
-    init(_ name: String, source: DerivedPayloadSource? = nil) {
+    init(_ name: String, derivedExpression: String? = nil, isExplicitParameter: Bool = false) {
         self.name = name
-        self.source = source
+        self.derivedExpression = derivedExpression
+        self.isExplicitParameter = isExplicitParameter
     }
 }
 
@@ -246,6 +248,7 @@ private func literalMemberName(_ expression: ExprSyntax, of type: String) -> Str
 private func responsePayloadBindings(
     from attribute: AttributeSyntax,
     macroName: String,
+    handlerProtocol: String,
     sources: [DerivedPayloadSource]
 ) throws -> [PayloadBinding] {
     let bindings = try arrayArgumentExpressions(from: attribute, label: "response", macroName: macroName).map { expression in
@@ -265,7 +268,7 @@ private func responsePayloadBindings(
 
         let name = try stringLiteralValue(parameter.expression, macroName: macroName)
         if kind == "parameter", call.arguments.count == 1 {
-            return PayloadBinding(name)
+            return PayloadBinding(name, isExplicitParameter: true)
         }
 
         let derivedArgumentCount = 2
@@ -281,7 +284,7 @@ private func responsePayloadBindings(
             let supported = sources.map { "`.\($0.rawValue)`" }.joined(separator: " or ")
             throw EventBusMacroError(description: "@\(macroName) does not support `.\(sourceName)` in `response:`. Use \(supported).")
         }
-        return PayloadBinding(name, source: source)
+        return PayloadBinding(name, derivedExpression: source.expression(handlerProtocol: handlerProtocol))
     }
     try validateDistinctParameterNames(bindings.map(\.name), macroName: macroName, label: "response")
     return bindings
@@ -299,6 +302,7 @@ private struct PayloadFactory {
     let name: String
     let payloadType: PayloadTypeReference
     let bindings: [PayloadBinding]
+    let isFactoryOnly: Bool
 
     init?(name: String, payloadType: PayloadTypeReference, parameterNames: [String]) {
         self.init(name: name, payloadType: payloadType, bindings: parameterNames.map { PayloadBinding($0) })
@@ -308,16 +312,18 @@ private struct PayloadFactory {
         guard let first = bindings.first else {
             return nil
         }
-        guard bindings.count != 1 || first.name != "payload" || first.source != nil else {
+        let isSinglePayloadField = bindings.count == 1 && first.name == "payload" && first.derivedExpression == nil
+        guard !isSinglePayloadField || first.isExplicitParameter else {
             return nil
         }
         self.name = name
         self.payloadType = payloadType
         self.bindings = bindings
+        isFactoryOnly = isSinglePayloadField
     }
 
     private var callerParameters: [String] {
-        bindings.filter { $0.source == nil }.map(\.name)
+        bindings.filter { $0.derivedExpression == nil }.map(\.name)
     }
 
     var signature: String {
@@ -334,7 +340,7 @@ private struct PayloadFactory {
 
     var declaration: DeclSyntax {
         let arguments = bindings
-            .map { "\($0.name): \($0.source?.expression ?? $0.name.sourceIdentifier)" }
+            .map { "\($0.name): \($0.derivedExpression ?? $0.name.sourceIdentifier)" }
             .joined(separator: ", ")
         return """
         // swiftlint:disable:next function_parameter_count
@@ -351,6 +357,7 @@ private func responsePayloadMembers(
     wrapWith builder: String = "Self.response"
 ) -> [DeclSyntax] {
     guard let factory else { return [] }
+    if factory.isFactoryOnly { return [factory.declaration] }
     return [
         factory.declaration,
         """
@@ -458,6 +465,7 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
         let responseBindings = try responsePayloadBindings(
             from: attribute,
             macroName: "ResponseHandlerPayloadAndTypes",
+            handlerProtocol: "ResponseEventHandler",
             sources: [.handlerResponseID, .triggerEventType]
         )
         let handlerType = enclosingTypeReference(for: declaration)
@@ -526,6 +534,7 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
         let responseBindings = try responsePayloadBindings(
             from: attribute,
             macroName: "RequestResponseHandlerPayloadAndTypes",
+            handlerProtocol: "RequestResponseEventHandler",
             sources: [.handlerRequestID, .handlerResponseID]
         )
         let handlerType = enclosingTypeReference(for: declaration)
@@ -649,6 +658,7 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
         let responseBindings = try responsePayloadBindings(
             from: attribute,
             macroName: "LinkedEventHandlerPayloadAndTypes",
+            handlerProtocol: "SimpleBusEventLink",
             sources: [.triggerEventType, .responseEventType]
         )
         let handlerType = enclosingTypeReference(for: declaration)
