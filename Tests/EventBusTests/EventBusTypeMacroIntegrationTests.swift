@@ -32,9 +32,45 @@ extension MacroSimpleEvent.TrackedEvent {
     }
 }
 
-enum MacroResponseTriggerEvent: SimpleBusEventType {
-    typealias Payload = Void
+enum MacroPayloadShadowing {
+    typealias Payload = String
+    typealias RequestPayload = String
+    typealias ResponsePayload = String
+    typealias TriggerEventPayload = String
+
+    @SimpleBusEventTypes
+    enum TypesOnly: SimpleBusEventType {}
+
+    @SimpleBusEventPayloadAndTypes
+    final class PayloadAndTypes: SimpleBusEventType {}
+
+    @SimpleBusEventTypes
+    protocol EventProtocol: SimpleBusEventType {}
+
+    enum ProtocolEvent: EventProtocol {}
+
+    @RequestResponseHandlerTypes
+    enum RequestResponseHandler: RequestResponsePayloadHandler {}
+
+    @ResponseHandlerPayloadAndTypes
+    enum ResponseHandler: ResponsePayloadHandler {
+        typealias TriggerEvent = TypesOnly
+    }
 }
+
+private extension MacroPayloadShadowing.TypesOnly.TrackedEvent {
+    func isTypesOnlyEvent() -> Bool {
+        busEvent.eventType == MacroPayloadShadowing.TypesOnly.eventType
+    }
+}
+
+private extension MacroPayloadShadowing.PayloadAndTypes.TrackedEvent {
+    func isPayloadAndTypesEvent() -> Bool {
+        busEvent.eventType == MacroPayloadShadowing.PayloadAndTypes.eventType
+    }
+}
+
+enum MacroResponseTriggerEvent: SimpleBusEventType {}
 
 struct MacroSimplePayload {
     let message: String
@@ -48,8 +84,14 @@ struct MacroSimplePayload {
 }
 
 @SimpleBusEventPayloadAndTypes("message", "count")
-enum MacroPayloadDrivenEvent: SimpleBusEventType {
+enum MacroPayloadDrivenEvent: SimpleBusEventType {}
+
+extension MacroPayloadDrivenEvent {
     typealias Payload = MacroSimplePayload
+}
+
+private extension MacroPayloadDrivenEvent.TrackedEvent {
+    func message() -> String { busEvent.payload.message }
 }
 
 struct MacroLabeledPayload {
@@ -167,6 +209,30 @@ enum MacroLinkedPayloadBuilderHandler: LinkedEventPayloadHandler {
     typealias ResponseEvent = MacroReportResponseEvent
 }
 
+private extension MacroResponseBuilderHandler.TrackedTriggerEvent {
+    func responseBuilderTriggerMessage() -> String { busEvent.payload.message }
+}
+
+private extension MacroResponseBuilderHandler.TrackedResponse {
+    func responseBuilderScore() -> Int { busEvent.payload.score }
+}
+
+private extension MacroRequestResponseBuilderHandler.TrackedRequest {
+    func requestBuilderMessage() -> String { busEvent.payload.message }
+}
+
+private extension MacroRequestResponseBuilderHandler.TrackedResponse {
+    func requestBuilderScore() -> Int { busEvent.payload.score }
+}
+
+private extension MacroLinkedPayloadBuilderHandler.TrackedTriggerEvent {
+    func linkedBuilderTriggerMessage() -> String { busEvent.payload.message }
+}
+
+private extension MacroLinkedPayloadBuilderHandler.TrackedResponse {
+    func linkedBuilderScore() -> Int { busEvent.payload.score }
+}
+
 enum MacroLinkTriggerEvent: SimpleBusEventType {
     typealias Payload = String
 }
@@ -251,6 +317,22 @@ enum MacroDrivenEventObserver: ResponseTrackedBusEventHandler {
     static let concurrencyType: EventBus.ConcurrencyType = .serial
 }
 
+private extension MacroTypedSendController.TrackedRequest {
+    func isTypedSendControllerRequest() -> Bool { busEvent.eventType == MacroTypedSendController.requestID }
+}
+
+private extension MacroTypedSendController.TrackedResponse {
+    func typedSendControllerMessage() -> String { busEvent.payload }
+}
+
+private extension MacroDrivenEventObserver.TrackedTriggerEvent {
+    func observedMessageCount() -> Int { busEvent.payload.count }
+}
+
+private extension MacroDrivenEventObserver.TrackedResponse {
+    func observerResponseCount() -> Int { busEvent.payload }
+}
+
 @Suite("EventBusTests")
 // swiftlint:disable:next type_body_length
 struct EventBusTypeMacroIntegrationTests {
@@ -266,6 +348,35 @@ struct EventBusTypeMacroIntegrationTests {
     }
 
     @Test
+    func trackedAliasesUseDefaultVoidPayloadsInAShadowingScope() {
+        let voidTrackedEvent = TrackedBusEvent<ObjectIdentifier, Void>.self
+
+        #expect(MacroPayloadShadowing.TypesOnly.TrackedEvent.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.PayloadAndTypes.TrackedEvent.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.ProtocolEvent.TrackedEvent.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.RequestResponseHandler.TrackedRequest.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.RequestResponseHandler.TrackedResponse.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.ResponseHandler.TrackedTriggerEvent.self == voidTrackedEvent)
+        #expect(MacroPayloadShadowing.ResponseHandler.TrackedResponse.self == voidTrackedEvent)
+    }
+
+    @Test
+    func simpleEventMacrosSupportExtensionsWithDefaultVoidPayloads() {
+        let eventBus = EventBus()
+        let typesOnly = MacroPayloadShadowing.TypesOnly.TrackedEvent(
+            busEvent: MacroPayloadShadowing.TypesOnly.event(),
+            eventBus: eventBus
+        )
+        let payloadAndTypes = MacroPayloadShadowing.PayloadAndTypes.TrackedEvent(
+            busEvent: MacroPayloadShadowing.PayloadAndTypes.event(),
+            eventBus: eventBus
+        )
+
+        #expect(typesOnly.isTypesOnlyEvent())
+        #expect(payloadAndTypes.isPayloadAndTypesEvent())
+    }
+
+    @Test
     func busEventPayloadInitMacroAddsCanonicalPayloadInitializerHelpers() {
         let payload = MacroSimplePayload._eventBusPayloadInit(message: "hello")
 
@@ -275,10 +386,14 @@ struct EventBusTypeMacroIntegrationTests {
 
     @Test
     func simpleBusEventPayloadAndTypesMacroAddsTypedEventConveniences() {
-        let busEvent = MacroPayloadDrivenEvent.event(message: "hello", count: 3)
+        let eventBus = EventBus()
+        let trackedEvent = MacroPayloadDrivenEvent.TrackedEvent(
+            busEvent: MacroPayloadDrivenEvent.event(message: "hello", count: 3),
+            eventBus: eventBus
+        )
 
-        #expect(busEvent.payload.message == "hello")
-        #expect(busEvent.payload.count == 3)
+        #expect(trackedEvent.message() == "hello")
+        #expect(trackedEvent.busEvent.payload.count == 3)
     }
 
     @Test
@@ -424,39 +539,56 @@ struct EventBusTypeMacroIntegrationTests {
 
     @Test
     func responseHandlerPayloadAndTypesMacroAddsTypedResponseBuilder() {
-        // Trigger builder unpacks the TriggerEvent payload (message, count)...
-        let triggerEvent = MacroResponseBuilderHandler.event(message: "hello", count: 3)
-        #expect(triggerEvent.payload.message == "hello")
-        #expect(triggerEvent.payload.count == 3)
+        let eventBus = EventBus()
+        let trigger = MacroResponseBuilderHandler.TrackedTriggerEvent(
+            busEvent: MacroResponseBuilderHandler.event(message: "hello", count: 3),
+            eventBus: eventBus
+        )
+        let response = MacroResponseBuilderHandler.TrackedResponse(
+            busEvent: MacroResponseBuilderHandler.response(label: "done", score: 5),
+            eventBus: eventBus
+        )
 
-        // ...while the response builder independently unpacks the ResponsePayload (label, score).
-        let response = MacroResponseBuilderHandler.response(label: "done", score: 5)
-        #expect(response.payload.label == "done")
-        #expect(response.payload.score == 5)
+        #expect(trigger.responseBuilderTriggerMessage() == "hello")
+        #expect(trigger.busEvent.payload.count == 3)
+        #expect(response.busEvent.payload.label == "done")
+        #expect(response.responseBuilderScore() == 5)
     }
 
     @Test
     func requestResponseHandlerPayloadAndTypesMacroAddsTypedResponseBuilder() {
-        let request = MacroRequestResponseBuilderHandler.request(message: "hello", count: 2)
-        #expect(request.payload.message == "hello")
-        #expect(request.payload.count == 2)
+        let eventBus = EventBus()
+        let request = MacroRequestResponseBuilderHandler.TrackedRequest(
+            busEvent: MacroRequestResponseBuilderHandler.request(message: "hello", count: 2),
+            eventBus: eventBus
+        )
+        let response = MacroRequestResponseBuilderHandler.TrackedResponse(
+            busEvent: MacroRequestResponseBuilderHandler.response(label: "ok", score: 9),
+            eventBus: eventBus
+        )
 
-        let response = MacroRequestResponseBuilderHandler.response(label: "ok", score: 9)
-        #expect(response.payload.label == "ok")
-        #expect(response.payload.score == 9)
+        #expect(request.requestBuilderMessage() == "hello")
+        #expect(request.busEvent.payload.count == 2)
+        #expect(response.busEvent.payload.label == "ok")
+        #expect(response.requestBuilderScore() == 9)
     }
 
     @Test
     func linkedEventHandlerPayloadAndTypesMacroAddsTypedBuilders() {
-        // trigger builder unpacks the TriggerEvent payload (message, count)...
-        let triggerEvent = MacroLinkedPayloadBuilderHandler.event(message: "hello", count: 4)
-        #expect(triggerEvent.payload.message == "hello")
-        #expect(triggerEvent.payload.count == 4)
+        let eventBus = EventBus()
+        let trigger = MacroLinkedPayloadBuilderHandler.TrackedTriggerEvent(
+            busEvent: MacroLinkedPayloadBuilderHandler.event(message: "hello", count: 4),
+            eventBus: eventBus
+        )
+        let response = MacroLinkedPayloadBuilderHandler.TrackedResponse(
+            busEvent: MacroLinkedPayloadBuilderHandler.response(label: "done", score: 7),
+            eventBus: eventBus
+        )
 
-        // ...response builder independently unpacks the ResponseEvent payload (label, score).
-        let responseEvent = MacroLinkedPayloadBuilderHandler.response(label: "done", score: 7)
-        #expect(responseEvent.payload.label == "done")
-        #expect(responseEvent.payload.score == 7)
+        #expect(trigger.linkedBuilderTriggerMessage() == "hello")
+        #expect(trigger.busEvent.payload.count == 4)
+        #expect(response.busEvent.payload.label == "done")
+        #expect(response.linkedBuilderScore() == 7)
     }
 
     @Test
@@ -499,12 +631,13 @@ struct EventBusTypeMacroIntegrationTests {
         let log = MacroSendLog()
         eventBus.register(handlers: [
             MacroDrivenEventObserver.handlerRegistration { inputEvent in
-                await log.append("\(inputEvent.busEvent.payload.message)-\(inputEvent.busEvent.payload.count)")
+                await log.append("\(inputEvent.busEvent.payload.message)-\(inputEvent.observedMessageCount())")
                 return await inputEvent.appendEvent(
-                    MacroDrivenEventObserver.response(payload: inputEvent.busEvent.payload.count)
+                    MacroDrivenEventObserver.response(payload: inputEvent.observedMessageCount())
                 )
             },
             MacroTypedSendController.handlerRegistration { inputEvent in
+                #expect(inputEvent.isTypedSendControllerRequest())
                 // typed send(inputEvent:...) — fire-and-forget from within a handler
                 await MacroPayloadDrivenEvent.send(inputEvent: inputEvent, message: "fromHandler", count: 20)
                 return await inputEvent.appendEvent(MacroTypedSendController.response(payload: "done"))
@@ -513,12 +646,14 @@ struct EventBusTypeMacroIntegrationTests {
 
         // typed send(eventBus:...) — fire-and-forget from the bus
         await MacroPayloadDrivenEvent.send(eventBus: eventBus, message: "fromBus", count: 10)
-        _ = try await MacroTypedSendController.sendAndWaitForResponse(eventBus: eventBus)
+        let controllerResponse = try await MacroTypedSendController.sendAndWaitForResponse(eventBus: eventBus)
+        #expect(controllerResponse.typedSendControllerMessage() == "done")
         // serial observer guarantees prior sends are processed before this flush completes
-        _ = try await MacroDrivenEventObserver.sendAndWaitForResponse(
+        let observerResponse = try await MacroDrivenEventObserver.sendAndWaitForResponse(
             eventBus: eventBus,
             payload: MacroSimplePayload(message: "flush", count: 30)
         )
+        #expect(observerResponse.observerResponseCount() == 30)
 
         let entries = await log.entries
         #expect(entries.contains("fromBus-10"))

@@ -405,6 +405,9 @@ There are several ways to fix this. Easiest is to use macros that the `EventBus`
     enum SelectColor: RequestResponsePayloadHandler {
         typealias ResponsePayload = String
     }
+
+    @SimpleBusEventTypes
+    enum LunchTime: SimpleBusEventType {}
 ```
 
 Use the corresponding type macro for every event and handler declaration to generate the event aliases needed by extensions. The macro must match the protocol adopted by the declaration:
@@ -421,6 +424,10 @@ Alternatively, if you don't want to use macros, you can declare the event types 
         typealias ResponsePayload = String
         typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, ResponsePayload>
     }
+
+    enum LunchTime: SimpleBusEventType {
+        typealias TrackedEvent = TrackedBusEvent<ObjectIdentifier, Void>
+    }
 ```
 
 Or you can use the internal base type for the extension:
@@ -430,6 +437,16 @@ private extension TrackedBusEvent<ObjectIdentifier, ()> {
     func selectColor() async throws -> ColorSelectionEvent.SelectColor.TrackedResponse? {
         try Task.checkCancellation()
         return try await ColorSelectionEvent.SelectColor.sendAndWaitForResponse(inputEvent: self)
+    }
+}
+```
+
+```swift
+enum LunchTime: SimpleBusEventType {}
+
+private extension TrackedBusEvent<ObjectIdentifier, Void> {
+    func isLunchTime() -> Bool {
+        busEvent.eventType == LunchTime.eventType
     }
 }
 ```

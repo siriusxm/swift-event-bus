@@ -144,27 +144,33 @@ private func payloadInitializerHelperDeclaration(for initializer: InitializerDec
         """
 }
 
+private func validateDistinctParameterNames(
+    _ names: [String],
+    macroName: String,
+    label: String? = nil
+) throws -> [String] {
+    var seen = Set<String>()
+    for name in names {
+        guard seen.insert(name).inserted else {
+            let list = label.map { " in `\($0):`" } ?? ""
+            throw EventBusMacroError(description: "@\(macroName) lists payload parameter `\(name)` more than once\(list).")
+        }
+    }
+    return names
+}
+
 private func parameterNames(from attribute: AttributeSyntax, macroName: String) throws -> [String] {
     guard let arguments = attribute.arguments?.as(LabeledExprListSyntax.self) else {
         return []
     }
-    guard !arguments.isEmpty else {
-        return []
-    }
 
-    return try arguments.map { argument in
+    let names = try arguments.map { argument in
         guard argument.label == nil else {
             throw EventBusMacroError(description: "@\(macroName) accepts only unlabeled string parameter names, like `@\(macroName)(\"query\", \"limit\")`.")
         }
-        guard let stringLiteral = argument.expression.as(StringLiteralExprSyntax.self),
-              stringLiteral.segments.count == 1,
-              case let .stringSegment(segment)? = stringLiteral.segments.first
-        else {
-            throw EventBusMacroError(description: "@\(macroName) parameters must be simple string literals.")
-        }
-
-        return segment.content.text
+        return try stringLiteralValue(argument.expression, macroName: macroName)
     }
+    return try validateDistinctParameterNames(names, macroName: macroName)
 }
 
 private func stringLiteralValue(_ expression: ExprSyntax, macroName: String) throws -> String {
@@ -193,19 +199,21 @@ private func arrayParameterNames(from attribute: AttributeSyntax, label: String,
         )
     }
 
-    return try array.elements.map { try stringLiteralValue($0.expression, macroName: macroName) }
+    let names = try array.elements.map { try stringLiteralValue($0.expression, macroName: macroName) }
+    return try validateDistinctParameterNames(names, macroName: macroName, label: label)
 }
 
 /// Builds the typed `response(...)` convenience that unpacks the `ResponsePayload` fields, mirroring the
 /// request/trigger `event(...)`/`request(...)` builders. Returns no members when no response parameters are given.
-private func responsePayloadBuilder(for responseParameterNames: [String]) -> [DeclSyntax] {
+private func responsePayloadBuilder(for responseParameterNames: [String], handlerType: String) -> [DeclSyntax] {
     guard !responseParameterNames.isEmpty, responseParameterNames != ["payload"] else {
         return []
     }
 
+    let payloadType = "\(handlerType).ResponsePayload"
     let metadataTypeName = metadataName(for: responseParameterNames)
     let signature = responseParameterNames
-        .map { "\($0.sourceIdentifier): ResponsePayload.\(metadataTypeName).\($0.backtickedIfNeeded)" }
+        .map { "\($0.sourceIdentifier): \(payloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
         .joined(separator: ", ")
     let payloadArguments = responseParameterNames
         .map { "\($0): \($0.sourceIdentifier)" }
@@ -214,20 +222,32 @@ private func responsePayloadBuilder(for responseParameterNames: [String]) -> [De
     return ["""
     // swiftlint:disable:next function_parameter_count
     static func response(\(raw: signature)) -> Response {
-        response(payload: ResponsePayload._eventBusPayloadInit(\(raw: payloadArguments)))
+        Self.response(payload: Self.ResponsePayload._eventBusPayloadInit(\(raw: payloadArguments)))
     }
     """]
+}
+
+private func enclosingTypeReference(for declaration: some DeclGroupSyntax) -> String {
+    // Class type aliases cannot use covariant Self. Value types can use Self even when
+    // their declared name is also used by one of the generated aliases.
+    if declaration.is(ProtocolDeclSyntax.self) || declaration.is(EnumDeclSyntax.self) || declaration.is(StructDeclSyntax.self) {
+        return "Self"
+    }
+    return declaration.asProtocol(NamedDeclSyntax.self)?.name.trimmedDescription
+        ?? declaration.as(ExtensionDeclSyntax.self)?.extendedType.trimmedDescription
+        ?? "Self"
 }
 
 public struct SimpleBusEventTypesMacro: MemberMacro {
     public static func expansion(
         of _: AttributeSyntax,
-        providingMembersOf _: some DeclGroupSyntax,
+        providingMembersOf declaration: some DeclGroupSyntax,
         conformingTo _: [TypeSyntax],
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
-        [
-            "typealias TrackedEvent = TrackedBusEvent<ObjectIdentifier, Payload>",
+        let eventType = enclosingTypeReference(for: declaration)
+        return [
+            "typealias TrackedEvent = TrackedBusEvent<ObjectIdentifier, \(raw: eventType).Payload>",
         ]
     }
 }
@@ -240,15 +260,8 @@ public struct SimpleBusEventPayloadAndTypesMacro: MemberMacro {
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let parameterNames = try parameterNames(from: attribute, macroName: "SimpleBusEventPayloadAndTypes")
-        let payloadTypeAlias = declaration.memberBlock.members
-            .compactMap { $0.decl.as(TypeAliasDeclSyntax.self) }
-            .first(where: { $0.name.text == "Payload" })
-
-        guard payloadTypeAlias != nil else {
-            throw EventBusMacroError(description: "@SimpleBusEventPayloadAndTypes requires a `typealias Payload = ...` declaration.")
-        }
-
-        let trackedEventAlias: DeclSyntax = "typealias TrackedEvent = TrackedBusEvent<ObjectIdentifier, Payload>"
+        let payloadType = "\(enclosingTypeReference(for: declaration)).Payload"
+        let trackedEventAlias: DeclSyntax = "typealias TrackedEvent = TrackedBusEvent<ObjectIdentifier, \(raw: payloadType)>"
         guard !parameterNames.isEmpty else {
             return [trackedEventAlias]
         }
@@ -259,7 +272,7 @@ public struct SimpleBusEventPayloadAndTypesMacro: MemberMacro {
         let metadataTypeName = metadataName(for: parameterNames)
         let signature = parameterNames
             .map { parameterName in
-                let typeReference = "Payload.\(metadataTypeName).\(parameterName.backtickedIfNeeded)"
+                let typeReference = "\(payloadType).\(metadataTypeName).\(parameterName.backtickedIfNeeded)"
                 return "\(parameterName.sourceIdentifier): \(typeReference)"
             }
             .joined(separator: ", ")
@@ -272,19 +285,19 @@ public struct SimpleBusEventPayloadAndTypesMacro: MemberMacro {
             """
             // swiftlint:disable:next function_parameter_count
             static func event(\(raw: signature)) -> Event {
-                event(payload: Payload._eventBusPayloadInit(\(raw: payloadArguments)))
+                Self.event(payload: Self.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """,
             """
             // swiftlint:disable:next function_parameter_count
             static func send(inputEvent: AnyTrackedBusEventType, \(raw: signature)) async {
-                await send(inputEvent: inputEvent, payload: Payload._eventBusPayloadInit(\(raw: payloadArguments)))
+                await Self.send(inputEvent: inputEvent, payload: Self.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """,
             """
             // swiftlint:disable:next function_parameter_count
             static func send(eventBus: EventBus, \(raw: signature)) async {
-                await send(eventBus: eventBus, payload: Payload._eventBusPayloadInit(\(raw: payloadArguments)))
+                await Self.send(eventBus: eventBus, payload: Self.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """,
         ]
@@ -321,15 +334,18 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
     ) throws -> [DeclSyntax] {
         let triggerParameterNames = try arrayParameterNames(from: attribute, label: "triggerEvent", macroName: "ResponseHandlerPayloadAndTypes")
         let responseParameterNames = try arrayParameterNames(from: attribute, label: "response", macroName: "ResponseHandlerPayloadAndTypes")
-        let trackedTriggerAlias: DeclSyntax = "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, TriggerEventPayload>"
-        let trackedResponseAlias: DeclSyntax = "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, ResponsePayload>"
+        let handlerType = enclosingTypeReference(for: declaration)
+        let triggerPayloadType = "\(handlerType).TriggerEventPayload"
+        let responsePayloadType = "\(handlerType).ResponsePayload"
+        let trackedTriggerAlias: DeclSyntax = "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, \(raw: triggerPayloadType)>"
+        let trackedResponseAlias: DeclSyntax = "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: responsePayloadType)>"
 
         var members: [DeclSyntax] = [trackedTriggerAlias, trackedResponseAlias]
 
         if !triggerParameterNames.isEmpty, triggerParameterNames != ["payload"] {
             let metadataTypeName = metadataName(for: triggerParameterNames)
             let signature = triggerParameterNames
-                .map { "\($0.sourceIdentifier): TriggerEventPayload.\(metadataTypeName).\($0.backtickedIfNeeded)" }
+                .map { "\($0.sourceIdentifier): \(triggerPayloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
                 .joined(separator: ", ")
             let payloadArguments = triggerParameterNames
                 .map { "\($0): \($0.sourceIdentifier)" }
@@ -338,7 +354,7 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func event(\(raw: signature)) -> TriggerEvent.Event {
-                event(payload: TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)))
+                Self.event(payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
             members.append("""
@@ -348,9 +364,9 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse? {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     inputEvent: inputEvent,
-                    payload: TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
@@ -362,16 +378,16 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     eventBus: eventBus,
-                    payload: TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
             """)
         }
 
-        members.append(contentsOf: responsePayloadBuilder(for: responseParameterNames))
+        members.append(contentsOf: responsePayloadBuilder(for: responseParameterNames, handlerType: handlerType))
 
         return members
     }
@@ -382,21 +398,24 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
 public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
     public static func expansion(
         of attribute: AttributeSyntax,
-        providingMembersOf _: some DeclGroupSyntax,
+        providingMembersOf declaration: some DeclGroupSyntax,
         conformingTo _: [TypeSyntax],
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let requestParameterNames = try arrayParameterNames(from: attribute, label: "request", macroName: "RequestResponseHandlerPayloadAndTypes")
         let responseParameterNames = try arrayParameterNames(from: attribute, label: "response", macroName: "RequestResponseHandlerPayloadAndTypes")
-        let trackedRequestAlias: DeclSyntax = "typealias TrackedRequest = TrackedBusEvent<ObjectIdentifier, RequestPayload>"
-        let trackedResponseAlias: DeclSyntax = "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, ResponsePayload>"
+        let handlerType = enclosingTypeReference(for: declaration)
+        let requestPayloadType = "\(handlerType).RequestPayload"
+        let responsePayloadType = "\(handlerType).ResponsePayload"
+        let trackedRequestAlias: DeclSyntax = "typealias TrackedRequest = TrackedBusEvent<ObjectIdentifier, \(raw: requestPayloadType)>"
+        let trackedResponseAlias: DeclSyntax = "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: responsePayloadType)>"
 
         var members: [DeclSyntax] = [trackedRequestAlias, trackedResponseAlias]
 
         if !requestParameterNames.isEmpty, requestParameterNames != ["payload"] {
             let metadataTypeName = metadataName(for: requestParameterNames)
             let signature = requestParameterNames
-                .map { "\($0.sourceIdentifier): RequestPayload.\(metadataTypeName).\($0.backtickedIfNeeded)" }
+                .map { "\($0.sourceIdentifier): \(requestPayloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
                 .joined(separator: ", ")
             let payloadArguments = requestParameterNames
                 .map { "\($0): \($0.sourceIdentifier)" }
@@ -405,19 +424,19 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func request(\(raw: signature)) -> Request {
-                request(payload: RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
+                Self.request(payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func send(inputEvent: AnyTrackedBusEventType, \(raw: signature)) async {
-                await send(inputEvent: inputEvent, payload: RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
+                await Self.send(inputEvent: inputEvent, payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func send(eventBus: EventBus, \(raw: signature)) async {
-                await send(eventBus: eventBus, payload: RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
+                await Self.send(eventBus: eventBus, payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
             members.append("""
@@ -427,9 +446,9 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse? {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     inputEvent: inputEvent,
-                    payload: RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
@@ -441,16 +460,16 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     eventBus: eventBus,
-                    payload: RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
             """)
         }
 
-        members.append(contentsOf: responsePayloadBuilder(for: responseParameterNames))
+        members.append(contentsOf: responsePayloadBuilder(for: responseParameterNames, handlerType: handlerType))
 
         return members
     }
@@ -459,13 +478,14 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
 public struct ResponseHandlerTypesMacro: MemberMacro {
     public static func expansion(
         of _: AttributeSyntax,
-        providingMembersOf _: some DeclGroupSyntax,
+        providingMembersOf declaration: some DeclGroupSyntax,
         conformingTo _: [TypeSyntax],
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
-        [
-            "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, TriggerEventPayload>",
-            "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, ResponsePayload>",
+        let handlerType = enclosingTypeReference(for: declaration)
+        return [
+            "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, \(raw: handlerType).TriggerEventPayload>",
+            "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: handlerType).ResponsePayload>",
         ]
     }
 }
@@ -473,13 +493,14 @@ public struct ResponseHandlerTypesMacro: MemberMacro {
 public struct RequestResponseHandlerTypesMacro: MemberMacro {
     public static func expansion(
         of _: AttributeSyntax,
-        providingMembersOf _: some DeclGroupSyntax,
+        providingMembersOf declaration: some DeclGroupSyntax,
         conformingTo _: [TypeSyntax],
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
-        [
-            "typealias TrackedRequest = TrackedBusEvent<ObjectIdentifier, RequestPayload>",
-            "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, ResponsePayload>",
+        let handlerType = enclosingTypeReference(for: declaration)
+        return [
+            "typealias TrackedRequest = TrackedBusEvent<ObjectIdentifier, \(raw: handlerType).RequestPayload>",
+            "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: handlerType).ResponsePayload>",
         ]
     }
 }
@@ -487,13 +508,14 @@ public struct RequestResponseHandlerTypesMacro: MemberMacro {
 public struct LinkedEventHandlerTypesMacro: MemberMacro {
     public static func expansion(
         of _: AttributeSyntax,
-        providingMembersOf _: some DeclGroupSyntax,
+        providingMembersOf declaration: some DeclGroupSyntax,
         conformingTo _: [TypeSyntax],
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
-        [
-            "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, TriggerEventPayload>",
-            "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, ResponseEvent.Payload>",
+        let handlerType = enclosingTypeReference(for: declaration)
+        return [
+            "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, \(raw: handlerType).TriggerEventPayload>",
+            "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: handlerType).ResponseEvent.Payload>",
         ]
     }
 }
@@ -501,22 +523,25 @@ public struct LinkedEventHandlerTypesMacro: MemberMacro {
 public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
     public static func expansion(
         of attribute: AttributeSyntax,
-        providingMembersOf _: some DeclGroupSyntax,
+        providingMembersOf declaration: some DeclGroupSyntax,
         conformingTo _: [TypeSyntax],
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let triggerParameterNames = try arrayParameterNames(from: attribute, label: "triggerEvent", macroName: "LinkedEventHandlerPayloadAndTypes")
         let responseParameterNames = try arrayParameterNames(from: attribute, label: "response", macroName: "LinkedEventHandlerPayloadAndTypes")
+        let handlerType = enclosingTypeReference(for: declaration)
+        let triggerPayloadType = "\(handlerType).TriggerEventPayload"
+        let responsePayloadType = "\(handlerType).ResponseEvent.Payload"
 
         var members: [DeclSyntax] = [
-            "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, TriggerEventPayload>",
-            "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, ResponseEvent.Payload>",
+            "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, \(raw: triggerPayloadType)>",
+            "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: responsePayloadType)>",
         ]
 
         if !triggerParameterNames.isEmpty, triggerParameterNames != ["payload"] {
             let metadataTypeName = metadataName(for: triggerParameterNames)
             let signature = triggerParameterNames
-                .map { "\($0.sourceIdentifier): TriggerEventPayload.\(metadataTypeName).\($0.backtickedIfNeeded)" }
+                .map { "\($0.sourceIdentifier): \(triggerPayloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
                 .joined(separator: ", ")
             let payloadArguments = triggerParameterNames
                 .map { "\($0): \($0.sourceIdentifier)" }
@@ -525,7 +550,7 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func event(\(raw: signature)) -> TriggerEvent.Event {
-                TriggerEvent.event(payload: TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)))
+                Self.TriggerEvent.event(payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
             members.append("""
@@ -535,9 +560,9 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse? {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     inputEvent: inputEvent,
-                    payload: TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
@@ -549,9 +574,9 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
                 \(raw: signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse {
-                try await sendAndWaitForResponse(
+                try await Self.sendAndWaitForResponse(
                     eventBus: eventBus,
-                    payload: TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
                     timeout: timeout
                 )
             }
@@ -561,7 +586,7 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
         if !responseParameterNames.isEmpty, responseParameterNames != ["payload"] {
             let metadataTypeName = metadataName(for: responseParameterNames)
             let signature = responseParameterNames
-                .map { "\($0.sourceIdentifier): ResponseEvent.Payload.\(metadataTypeName).\($0.backtickedIfNeeded)" }
+                .map { "\($0.sourceIdentifier): \(responsePayloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
                 .joined(separator: ", ")
             let payloadArguments = responseParameterNames
                 .map { "\($0): \($0.sourceIdentifier)" }
@@ -570,7 +595,7 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func response(\(raw: signature)) -> ResponseEvent.Event {
-                ResponseEvent.event(payload: ResponseEvent.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
+                Self.ResponseEvent.event(payload: Self.ResponseEvent.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
             }
             """)
         }
