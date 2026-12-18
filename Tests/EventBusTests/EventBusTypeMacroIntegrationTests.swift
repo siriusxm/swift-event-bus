@@ -222,6 +222,26 @@ struct MacroOriginResponsePayload {
     }
 }
 
+struct MacroSingleFieldPayload {
+    let message: String
+
+    @BusEventPayloadInit
+    init(message: String) {
+        self.message = message
+    }
+}
+
+@SimpleBusEventPayloadAndTypes("message")
+enum MacroSingleFieldEvent: SimpleBusEventType {
+    typealias Payload = MacroSingleFieldPayload
+}
+
+@RequestResponseHandlerPayloadAndTypes(request: ["message"], response: ["message"])
+enum MacroSingleFieldHandler: RequestResponsePayloadHandler {
+    typealias RequestPayload = MacroSingleFieldPayload
+    typealias ResponsePayload = MacroSingleFieldPayload
+}
+
 @RequestResponseHandlerPayloadAndTypes(response: [
     BusEventPayloadArgument.derived("originID", from: .handlerRequestID),
     "result",
@@ -719,9 +739,43 @@ struct EventBusTypeMacroIntegrationTests {
     }
 
     @Test
+    func singlePayloadArgumentsAreUnlabeledInFactoriesBuildersAndSendHelpers() async throws {
+        let eventBus = EventBus()
+        eventBus.register(handlers: [
+            MacroSingleFieldHandler.handlerRegistration { request in
+                MacroSingleFieldHandler.payload("Received \(request.message)")
+            },
+        ])
+
+        #expect(MacroSingleFieldEvent.payload("event").message == "event")
+        #expect(MacroSingleFieldEvent.event("event").payload.message == "event")
+        #expect(MacroSingleFieldHandler.requestPayload("request").message == "request")
+        #expect(MacroSingleFieldHandler.request("request").payload.message == "request")
+        #expect(MacroSingleFieldHandler.response("response").payload.message == "response")
+
+        let response = try await MacroSingleFieldHandler.sendAndWaitForResponse(
+            eventBus: eventBus,
+            "request",
+            timeout: .seconds(1)
+        )
+        #expect(response.busEvent.payload.message == "Received request")
+
+        let inputEvent = MacroSingleFieldEvent.TrackedEvent(
+            busEvent: MacroSingleFieldEvent.event("trigger"),
+            eventBus: eventBus
+        )
+        let chainedResponse = try await MacroSingleFieldHandler.sendAndWaitForResponse(
+            inputEvent: inputEvent,
+            "chained request",
+            timeout: .seconds(1)
+        )
+        #expect(chainedResponse?.busEvent.payload.message == "Received chained request")
+    }
+
+    @Test
     func derivedResponsePayloadsUseTheIdentifierFromTheirHandler() {
-        let requestPayload = MacroDerivedRequestResponseHandler.payload(result: "request-response")
-        let requestResponse = MacroDerivedRequestResponseHandler.response(result: "request-response")
+        let requestPayload = MacroDerivedRequestResponseHandler.payload("request-response")
+        let requestResponse = MacroDerivedRequestResponseHandler.response("request-response")
         #expect(requestPayload.originID == MacroDerivedRequestResponseHandler.requestID)
         #expect(requestPayload.result == "request-response")
         #expect(requestPayload.responseID == MacroDerivedRequestResponseHandler.responseID)
@@ -729,8 +783,8 @@ struct EventBusTypeMacroIntegrationTests {
         #expect(requestResponse.payload.result == requestPayload.result)
         #expect(requestResponse.payload.responseID == requestPayload.responseID)
 
-        let linkedPayload = MacroDerivedLinkedHandler.payload(result: "linked")
-        let linkedResponse = MacroDerivedLinkedHandler.response(result: "linked")
+        let linkedPayload = MacroDerivedLinkedHandler.payload("linked")
+        let linkedResponse = MacroDerivedLinkedHandler.response("linked")
         #expect(linkedPayload.originID == MacroResponsePayloadTriggerEvent.eventType)
         #expect(linkedPayload.result == "linked")
         #expect(linkedPayload.responseID == MacroOriginResponseEvent.eventType)
@@ -755,7 +809,7 @@ struct EventBusTypeMacroIntegrationTests {
 
     @Test
     func explicitSinglePayloadFieldBuildsThePayloadForTheExistingResponseOverload() {
-        let payload = MacroSinglePayloadFieldHandler.payload(payload: "field value")
+        let payload = MacroSinglePayloadFieldHandler.payload("field value")
         let response = MacroSinglePayloadFieldHandler.response(payload: payload)
         let wholePayloadResponse = MacroWholePayloadHandler.response(payload: "whole payload")
 
