@@ -307,6 +307,7 @@ private struct PayloadFactory {
     let payloadType: PayloadTypeReference
     let bindings: [PayloadBinding]
     let isFactoryOnly: Bool
+    private let callerParameters: [String]
 
     init?(name: String, payloadType: PayloadTypeReference, parameterNames: [String]) {
         self.init(name: name, payloadType: payloadType, bindings: parameterNames.map { PayloadBinding($0) })
@@ -324,21 +325,24 @@ private struct PayloadFactory {
         self.payloadType = payloadType
         self.bindings = bindings
         isFactoryOnly = isSinglePayloadField
+        callerParameters = bindings.filter { $0.derivedExpression == nil }.map(\.name)
     }
 
-    private var callerParameters: [String] {
-        bindings.filter { $0.derivedExpression == nil }.map(\.name)
-    }
+    private var omitsArgumentLabel: Bool { callerParameters.count == 1 }
 
     var signature: String {
         let metadataType = "\(payloadType.type).\(metadataName(for: bindings.map(\.name)))"
+        let labelPrefix = omitsArgumentLabel ? "_ " : ""
         return callerParameters
-            .map { "\($0.sourceIdentifier): \(metadataType).\($0.backtickedIfNeeded)" }
+            .map { "\(labelPrefix)\($0.sourceIdentifier): \(metadataType).\($0.backtickedIfNeeded)" }
             .joined(separator: ", ")
     }
 
     var call: String {
-        let arguments = callerParameters.map { "\($0): \($0.sourceIdentifier)" }.joined(separator: ", ")
+        let arguments = callerParameters.map { parameter in
+            let identifier = parameter.sourceIdentifier
+            return omitsArgumentLabel ? identifier : "\(parameter): \(identifier)"
+        }.joined(separator: ", ")
         return "Self.\(name)(\(arguments))"
     }
 
