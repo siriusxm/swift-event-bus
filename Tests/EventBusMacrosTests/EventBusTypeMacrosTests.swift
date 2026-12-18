@@ -412,13 +412,13 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, Self.ResponsePayload>
 
                 // swiftlint:disable:next function_parameter_count
-                static func payload(status: Self.ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Self.ResponsePayload {
+                static func payload(_ status: Self.ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Self.ResponsePayload {
                     Self.ResponsePayload._eventBusPayloadInit(status: status)
                 }
 
                 // swiftlint:disable:next function_parameter_count
-                static func response(status: Self.ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Response {
-                    Self.response(payload: Self.payload(status: status))
+                static func response(_ status: Self.ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Response {
+                    Self.response(payload: Self.payload(status))
                 }
             }
             """,
@@ -447,13 +447,13 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, Self.ResponsePayload>
 
                 // swiftlint:disable:next function_parameter_count
-                static func payload(status: Self.ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Self.ResponsePayload {
+                static func payload(_ status: Self.ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Self.ResponsePayload {
                     Self.ResponsePayload._eventBusPayloadInit(status: status)
                 }
 
                 // swiftlint:disable:next function_parameter_count
-                static func response(status: Self.ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Response {
-                    Self.response(payload: Self.payload(status: status))
+                static func response(_ status: Self.ResponsePayload._EventBusPayloadInitMetadata_status.`status`) -> Response {
+                    Self.response(payload: Self.payload(status))
                 }
             }
             """,
@@ -464,6 +464,7 @@ final class EventBusTypeMacrosTests: XCTestCase {
     }
 
     func testLinkedEventHandlerPayloadAndTypesExpansion() {
+        let startTimeType = "Self.TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`"
         assertMacroExpansion(
             """
             @LinkedEventHandlerPayloadAndTypes(triggerEvent: ["startTime"], response: ["summary"])
@@ -482,24 +483,24 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, Self.ResponseEvent.Payload>
 
                 // swiftlint:disable:next function_parameter_count
-                static func triggerPayload(startTime: Self.TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`) -> Self.TriggerEventPayload {
+                static func triggerPayload(_ startTime: \(startTimeType)) -> Self.TriggerEventPayload {
                     Self.TriggerEventPayload._eventBusPayloadInit(startTime: startTime)
                 }
 
                 // swiftlint:disable:next function_parameter_count
-                static func event(startTime: Self.TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`) -> TriggerEvent.Event {
-                    Self.TriggerEvent.event(payload: Self.triggerPayload(startTime: startTime))
+                static func event(_ startTime: \(startTimeType)) -> TriggerEvent.Event {
+                    Self.TriggerEvent.event(payload: Self.triggerPayload(startTime))
                 }
 
                 // swiftlint:disable:next function_parameter_count
                 static func sendAndWaitForResponse(
                     inputEvent: AnyTrackedBusEventType,
-                    startTime: Self.TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`,
+                    _ startTime: \(startTimeType),
                     timeout: Duration? = nil
                 ) async throws -> TrackedResponse? {
                     try await Self.sendAndWaitForResponse(
                         inputEvent: inputEvent,
-                        payload: Self.triggerPayload(startTime: startTime),
+                        payload: Self.triggerPayload(startTime),
                         timeout: timeout
                     )
                 }
@@ -507,24 +508,24 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 // swiftlint:disable:next function_parameter_count
                 static func sendAndWaitForResponse(
                     eventBus: EventBus,
-                    startTime: Self.TriggerEventPayload._EventBusPayloadInitMetadata_startTime.`startTime`,
+                    _ startTime: \(startTimeType),
                     timeout: Duration? = nil
                 ) async throws -> TrackedResponse {
                     try await Self.sendAndWaitForResponse(
                         eventBus: eventBus,
-                        payload: Self.triggerPayload(startTime: startTime),
+                        payload: Self.triggerPayload(startTime),
                         timeout: timeout
                     )
                 }
 
                 // swiftlint:disable:next function_parameter_count
-                static func payload(summary: Self.ResponseEvent.Payload._EventBusPayloadInitMetadata_summary.`summary`) -> Self.ResponseEvent.Payload {
+                static func payload(_ summary: Self.ResponseEvent.Payload._EventBusPayloadInitMetadata_summary.`summary`) -> Self.ResponseEvent.Payload {
                     Self.ResponseEvent.Payload._eventBusPayloadInit(summary: summary)
                 }
 
                 // swiftlint:disable:next function_parameter_count
-                static func response(summary: Self.ResponseEvent.Payload._EventBusPayloadInitMetadata_summary.`summary`) -> ResponseEvent.Event {
-                    Self.ResponseEvent.event(payload: Self.payload(summary: summary))
+                static func response(_ summary: Self.ResponseEvent.Payload._EventBusPayloadInitMetadata_summary.`summary`) -> ResponseEvent.Event {
+                    Self.ResponseEvent.event(payload: Self.payload(summary))
                 }
             }
             """,
@@ -556,13 +557,13 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, Self.ResponsePayload>
 
                 // swiftlint:disable:next function_parameter_count
-                static func payload(result: Self.ResponsePayload._EventBusPayloadInitMetadata_input_result_output.`result`) -> Self.ResponsePayload {
+                static func payload(_ result: Self.ResponsePayload._EventBusPayloadInitMetadata_input_result_output.`result`) -> Self.ResponsePayload {
                     Self.ResponsePayload._eventBusPayloadInit(input: \(handler).requestID, result: result, output: \(handler).responseID)
                 }
 
                 // swiftlint:disable:next function_parameter_count
-                static func response(result: Self.ResponsePayload._EventBusPayloadInitMetadata_input_result_output.`result`) -> Response {
-                    Self.response(payload: Self.payload(result: result))
+                static func response(_ result: Self.ResponsePayload._EventBusPayloadInitMetadata_input_result_output.`result`) -> Response {
+                    Self.response(payload: Self.payload(result))
                 }
             }
             """,
@@ -584,7 +585,7 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, Self.ResponseEvent.Payload>
 
                 // swiftlint:disable:next function_parameter_count
-                static func payload(payload: Self.ResponseEvent.Payload._EventBusPayloadInitMetadata_payload.`payload`) -> Self.ResponseEvent.Payload {
+                static func payload(_ payload: Self.ResponseEvent.Payload._EventBusPayloadInitMetadata_payload.`payload`) -> Self.ResponseEvent.Payload {
                     Self.ResponseEvent.Payload._eventBusPayloadInit(payload: payload)
                 }
             }
