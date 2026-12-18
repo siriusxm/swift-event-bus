@@ -148,7 +148,7 @@ private func validateDistinctParameterNames(
     _ names: [String],
     macroName: String,
     label: String? = nil
-) throws -> [String] {
+) throws {
     var seen = Set<String>()
     for name in names {
         guard seen.insert(name).inserted else {
@@ -156,7 +156,6 @@ private func validateDistinctParameterNames(
             throw EventBusMacroError(description: "@\(macroName) lists payload parameter `\(name)` more than once\(list).")
         }
     }
-    return names
 }
 
 private func parameterNames(from attribute: AttributeSyntax, macroName: String) throws -> [String] {
@@ -170,7 +169,8 @@ private func parameterNames(from attribute: AttributeSyntax, macroName: String) 
         }
         return try stringLiteralValue(argument.expression, macroName: macroName)
     }
-    return try validateDistinctParameterNames(names, macroName: macroName)
+    try validateDistinctParameterNames(names, macroName: macroName)
+    return names
 }
 
 private func stringLiteralValue(_ expression: ExprSyntax, macroName: String) throws -> String {
@@ -184,9 +184,7 @@ private func stringLiteralValue(_ expression: ExprSyntax, macroName: String) thr
     return segment.content.text
 }
 
-/// Reads the string names from a labeled array-literal argument (e.g. `triggerEvent: ["x", "y"]`).
-/// Returns an empty list when the label is absent, so each label is independently optional.
-private func arrayParameterNames(from attribute: AttributeSyntax, label: String, macroName: String) throws -> [String] {
+private func arrayArgumentExpressions(from attribute: AttributeSyntax, label: String, macroName: String) throws -> [ExprSyntax] {
     guard let arguments = attribute.arguments?.as(LabeledExprListSyntax.self),
           let argument = arguments.first(where: { $0.label?.text == label })
     else {
@@ -194,37 +192,181 @@ private func arrayParameterNames(from attribute: AttributeSyntax, label: String,
     }
 
     guard let array = argument.expression.as(ArrayExprSyntax.self) else {
+        let entries = label == "response" ? "payload bindings" : "string names"
         throw EventBusMacroError(
-            description: "@\(macroName) `\(label):` must be an array literal of string names, like `\(label): [\"x\", \"y\"]`."
+            description: "@\(macroName) `\(label):` must be an array literal of \(entries), like `\(label): [\"x\", \"y\"]`."
         )
     }
 
-    let names = try array.elements.map { try stringLiteralValue($0.expression, macroName: macroName) }
-    return try validateDistinctParameterNames(names, macroName: macroName, label: label)
+    return array.elements.map(\.expression)
 }
 
-/// Builds the typed `response(...)` convenience that unpacks the `ResponsePayload` fields, mirroring the
-/// request/trigger `event(...)`/`request(...)` builders. Returns no members when no response parameters are given.
-private func responsePayloadBuilder(for responseParameterNames: [String], handlerType: String) -> [DeclSyntax] {
-    guard !responseParameterNames.isEmpty, responseParameterNames != ["payload"] else {
-        return []
+private func arrayParameterNames(from attribute: AttributeSyntax, label: String, macroName: String) throws -> [String] {
+    let names = try arrayArgumentExpressions(from: attribute, label: label, macroName: macroName)
+        .map { try stringLiteralValue($0, macroName: macroName) }
+    try validateDistinctParameterNames(names, macroName: macroName, label: label)
+    return names
+}
+
+// Matches the cases of EventBus.BusEventPayloadArgument.DerivedSource without a dependency on EventBus.
+private enum DerivedPayloadSource: String {
+    case handlerRequestID
+    case handlerResponseID
+    case triggerEventType
+    case responseEventType
+
+    func expression(handlerProtocol: String) -> String {
+        switch self {
+        case .handlerRequestID: "(Self.self as any \(handlerProtocol).Type).requestID"
+        case .handlerResponseID: "(Self.self as any \(handlerProtocol).Type).responseID"
+        case .triggerEventType: "(Self.TriggerEvent.self as any SimpleBusEventType.Type).eventType"
+        case .responseEventType: "(Self.ResponseEvent.self as any SimpleBusEventType.Type).eventType"
+        }
+    }
+}
+
+private struct PayloadBinding {
+    let name: String
+    let derivedExpression: String?
+    let isExplicitParameter: Bool
+
+    init(_ name: String, derivedExpression: String? = nil, isExplicitParameter: Bool = false) {
+        self.name = name
+        self.derivedExpression = derivedExpression
+        self.isExplicitParameter = isExplicitParameter
+    }
+}
+
+private func literalMemberName(_ expression: ExprSyntax, of type: String) -> String? {
+    guard let member = expression.as(MemberAccessExprSyntax.self) else { return nil }
+    if let base = member.base?.trimmedDescription, base != type, base != "EventBus.\(type)" {
+        return nil
+    }
+    return member.declName.baseName.text
+}
+
+private func responsePayloadBindings(
+    from attribute: AttributeSyntax,
+    macroName: String,
+    handlerProtocol: String,
+    sources: [DerivedPayloadSource]
+) throws -> [PayloadBinding] {
+    let bindings = try arrayArgumentExpressions(from: attribute, label: "response", macroName: macroName).map { expression in
+        guard let call = expression.as(FunctionCallExprSyntax.self) else {
+            return PayloadBinding(try stringLiteralValue(expression, macroName: macroName))
+        }
+
+        let syntaxError = EventBusMacroError(
+            description: "@\(macroName) `response:` entries must be string literals, `.parameter(...)`, or `.derived(\"field\", from: ...)`."
+        )
+        guard let kind = literalMemberName(call.calledExpression, of: "BusEventPayloadArgument"),
+              let parameter = call.arguments.first, parameter.label == nil,
+              call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty
+        else {
+            throw syntaxError
+        }
+
+        let name = try stringLiteralValue(parameter.expression, macroName: macroName)
+        if kind == "parameter", call.arguments.count == 1 {
+            return PayloadBinding(name, isExplicitParameter: true)
+        }
+
+        let derivedArgumentCount = 2
+        guard kind == "derived", call.arguments.count == derivedArgumentCount,
+              let sourceArgument = call.arguments.last, sourceArgument.label?.text == "from",
+              let sourceName = literalMemberName(sourceArgument.expression, of: "BusEventPayloadArgument.DerivedSource"),
+              let source = DerivedPayloadSource(rawValue: sourceName)
+        else {
+            throw syntaxError
+        }
+
+        guard sources.contains(source) else {
+            let supported = sources.map { "`.\($0.rawValue)`" }.joined(separator: " or ")
+            throw EventBusMacroError(description: "@\(macroName) does not support `.\(sourceName)` in `response:`. Use \(supported).")
+        }
+        return PayloadBinding(name, derivedExpression: source.expression(handlerProtocol: handlerProtocol))
+    }
+    try validateDistinctParameterNames(bindings.map(\.name), macroName: macroName, label: "response")
+    return bindings
+}
+
+private struct PayloadTypeReference {
+    let enclosingType: String
+    let member: String
+
+    var type: String { "\(enclosingType).\(member)" }
+    var expression: String { "Self.\(member)" }
+}
+
+private struct PayloadFactory {
+    let name: String
+    let payloadType: PayloadTypeReference
+    let bindings: [PayloadBinding]
+    let isFactoryOnly: Bool
+
+    init?(name: String, payloadType: PayloadTypeReference, parameterNames: [String]) {
+        self.init(name: name, payloadType: payloadType, bindings: parameterNames.map { PayloadBinding($0) })
     }
 
-    let payloadType = "\(handlerType).ResponsePayload"
-    let metadataTypeName = metadataName(for: responseParameterNames)
-    let signature = responseParameterNames
-        .map { "\($0.sourceIdentifier): \(payloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
-        .joined(separator: ", ")
-    let payloadArguments = responseParameterNames
-        .map { "\($0): \($0.sourceIdentifier)" }
-        .joined(separator: ", ")
-
-    return ["""
-    // swiftlint:disable:next function_parameter_count
-    static func response(\(raw: signature)) -> Response {
-        Self.response(payload: Self.ResponsePayload._eventBusPayloadInit(\(raw: payloadArguments)))
+    init?(name: String, payloadType: PayloadTypeReference, bindings: [PayloadBinding]) {
+        guard let first = bindings.first else {
+            return nil
+        }
+        let isSinglePayloadField = bindings.count == 1 && first.name == "payload" && first.derivedExpression == nil
+        guard !isSinglePayloadField || first.isExplicitParameter else {
+            return nil
+        }
+        self.name = name
+        self.payloadType = payloadType
+        self.bindings = bindings
+        isFactoryOnly = isSinglePayloadField
     }
-    """]
+
+    private var callerParameters: [String] {
+        bindings.filter { $0.derivedExpression == nil }.map(\.name)
+    }
+
+    var signature: String {
+        let metadataType = "\(payloadType.type).\(metadataName(for: bindings.map(\.name)))"
+        return callerParameters
+            .map { "\($0.sourceIdentifier): \(metadataType).\($0.backtickedIfNeeded)" }
+            .joined(separator: ", ")
+    }
+
+    var call: String {
+        let arguments = callerParameters.map { "\($0): \($0.sourceIdentifier)" }.joined(separator: ", ")
+        return "Self.\(name)(\(arguments))"
+    }
+
+    var declaration: DeclSyntax {
+        let arguments = bindings
+            .map { "\($0.name): \($0.derivedExpression ?? $0.name.sourceIdentifier)" }
+            .joined(separator: ", ")
+        return """
+        // swiftlint:disable:next function_parameter_count
+        static func \(raw: name)(\(raw: signature)) -> \(raw: payloadType.type) {
+            \(raw: payloadType.expression)._eventBusPayloadInit(\(raw: arguments))
+        }
+        """
+    }
+}
+
+private func responsePayloadMembers(
+    for factory: PayloadFactory?,
+    responseType: String = "Response",
+    wrapWith builder: String = "Self.response"
+) -> [DeclSyntax] {
+    guard let factory else { return [] }
+    if factory.isFactoryOnly { return [factory.declaration] }
+    return [
+        factory.declaration,
+        """
+        // swiftlint:disable:next function_parameter_count
+        static func response(\(raw: factory.signature)) -> \(raw: responseType) {
+            \(raw: builder)(payload: \(raw: factory.call))
+        }
+        """,
+    ]
 }
 
 private func enclosingTypeReference(for declaration: some DeclGroupSyntax) -> String {
@@ -260,44 +402,31 @@ public struct SimpleBusEventPayloadAndTypesMacro: MemberMacro {
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let parameterNames = try parameterNames(from: attribute, macroName: "SimpleBusEventPayloadAndTypes")
-        let payloadType = "\(enclosingTypeReference(for: declaration)).Payload"
-        let trackedEventAlias: DeclSyntax = "typealias TrackedEvent = TrackedBusEvent<ObjectIdentifier, \(raw: payloadType)>"
-        guard !parameterNames.isEmpty else {
+        let payloadType = PayloadTypeReference(enclosingType: enclosingTypeReference(for: declaration), member: "Payload")
+        let trackedEventAlias: DeclSyntax = "typealias TrackedEvent = TrackedBusEvent<ObjectIdentifier, \(raw: payloadType.type)>"
+        guard let factory = PayloadFactory(name: "payload", payloadType: payloadType, parameterNames: parameterNames) else {
             return [trackedEventAlias]
         }
-        guard parameterNames != ["payload"] else {
-            return [trackedEventAlias]
-        }
-
-        let metadataTypeName = metadataName(for: parameterNames)
-        let signature = parameterNames
-            .map { parameterName in
-                let typeReference = "\(payloadType).\(metadataTypeName).\(parameterName.backtickedIfNeeded)"
-                return "\(parameterName.sourceIdentifier): \(typeReference)"
-            }
-            .joined(separator: ", ")
-        let payloadArguments = parameterNames
-            .map { "\($0): \($0.sourceIdentifier)" }
-            .joined(separator: ", ")
 
         return [
             trackedEventAlias,
+            factory.declaration,
             """
             // swiftlint:disable:next function_parameter_count
-            static func event(\(raw: signature)) -> Event {
-                Self.event(payload: Self.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
+            static func event(\(raw: factory.signature)) -> Event {
+                Self.event(payload: \(raw: factory.call))
             }
             """,
             """
             // swiftlint:disable:next function_parameter_count
-            static func send(inputEvent: AnyTrackedBusEventType, \(raw: signature)) async {
-                await Self.send(inputEvent: inputEvent, payload: Self.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
+            static func send(inputEvent: AnyTrackedBusEventType, \(raw: factory.signature)) async {
+                await Self.send(inputEvent: inputEvent, payload: \(raw: factory.call))
             }
             """,
             """
             // swiftlint:disable:next function_parameter_count
-            static func send(eventBus: EventBus, \(raw: signature)) async {
-                await Self.send(eventBus: eventBus, payload: Self.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
+            static func send(eventBus: EventBus, \(raw: factory.signature)) async {
+                await Self.send(eventBus: eventBus, payload: \(raw: factory.call))
             }
             """,
         ]
@@ -333,40 +462,38 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let triggerParameterNames = try arrayParameterNames(from: attribute, label: "triggerEvent", macroName: "ResponseHandlerPayloadAndTypes")
-        let responseParameterNames = try arrayParameterNames(from: attribute, label: "response", macroName: "ResponseHandlerPayloadAndTypes")
+        let responseBindings = try responsePayloadBindings(
+            from: attribute,
+            macroName: "ResponseHandlerPayloadAndTypes",
+            handlerProtocol: "ResponseEventHandler",
+            sources: [.handlerResponseID, .triggerEventType]
+        )
         let handlerType = enclosingTypeReference(for: declaration)
-        let triggerPayloadType = "\(handlerType).TriggerEventPayload"
-        let responsePayloadType = "\(handlerType).ResponsePayload"
-        let trackedTriggerAlias: DeclSyntax = "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, \(raw: triggerPayloadType)>"
-        let trackedResponseAlias: DeclSyntax = "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: responsePayloadType)>"
+        let triggerPayloadType = PayloadTypeReference(enclosingType: handlerType, member: "TriggerEventPayload")
+        let responsePayloadType = PayloadTypeReference(enclosingType: handlerType, member: "ResponsePayload")
+        let trackedTriggerAlias: DeclSyntax = "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, \(raw: triggerPayloadType.type)>"
+        let trackedResponseAlias: DeclSyntax = "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: responsePayloadType.type)>"
 
         var members: [DeclSyntax] = [trackedTriggerAlias, trackedResponseAlias]
 
-        if !triggerParameterNames.isEmpty, triggerParameterNames != ["payload"] {
-            let metadataTypeName = metadataName(for: triggerParameterNames)
-            let signature = triggerParameterNames
-                .map { "\($0.sourceIdentifier): \(triggerPayloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
-                .joined(separator: ", ")
-            let payloadArguments = triggerParameterNames
-                .map { "\($0): \($0.sourceIdentifier)" }
-                .joined(separator: ", ")
-
+        if let factory = PayloadFactory(name: "triggerPayload", payloadType: triggerPayloadType, parameterNames: triggerParameterNames) {
+            members.append(factory.declaration)
             members.append("""
             // swiftlint:disable:next function_parameter_count
-            static func event(\(raw: signature)) -> TriggerEvent.Event {
-                Self.event(payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)))
+            static func event(\(raw: factory.signature)) -> TriggerEvent.Event {
+                Self.event(payload: \(raw: factory.call))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
                 inputEvent: AnyTrackedBusEventType,
-                \(raw: signature),
+                \(raw: factory.signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse? {
                 try await Self.sendAndWaitForResponse(
                     inputEvent: inputEvent,
-                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: \(raw: factory.call),
                     timeout: timeout
                 )
             }
@@ -375,19 +502,20 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
                 eventBus: EventBus,
-                \(raw: signature),
+                \(raw: factory.signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse {
                 try await Self.sendAndWaitForResponse(
                     eventBus: eventBus,
-                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: \(raw: factory.call),
                     timeout: timeout
                 )
             }
             """)
         }
 
-        members.append(contentsOf: responsePayloadBuilder(for: responseParameterNames, handlerType: handlerType))
+        let responseFactory = PayloadFactory(name: "payload", payloadType: responsePayloadType, bindings: responseBindings)
+        members.append(contentsOf: responsePayloadMembers(for: responseFactory))
 
         return members
     }
@@ -403,52 +531,50 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let requestParameterNames = try arrayParameterNames(from: attribute, label: "request", macroName: "RequestResponseHandlerPayloadAndTypes")
-        let responseParameterNames = try arrayParameterNames(from: attribute, label: "response", macroName: "RequestResponseHandlerPayloadAndTypes")
+        let responseBindings = try responsePayloadBindings(
+            from: attribute,
+            macroName: "RequestResponseHandlerPayloadAndTypes",
+            handlerProtocol: "RequestResponseEventHandler",
+            sources: [.handlerRequestID, .handlerResponseID]
+        )
         let handlerType = enclosingTypeReference(for: declaration)
-        let requestPayloadType = "\(handlerType).RequestPayload"
-        let responsePayloadType = "\(handlerType).ResponsePayload"
-        let trackedRequestAlias: DeclSyntax = "typealias TrackedRequest = TrackedBusEvent<ObjectIdentifier, \(raw: requestPayloadType)>"
-        let trackedResponseAlias: DeclSyntax = "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: responsePayloadType)>"
+        let requestPayloadType = PayloadTypeReference(enclosingType: handlerType, member: "RequestPayload")
+        let responsePayloadType = PayloadTypeReference(enclosingType: handlerType, member: "ResponsePayload")
+        let trackedRequestAlias: DeclSyntax = "typealias TrackedRequest = TrackedBusEvent<ObjectIdentifier, \(raw: requestPayloadType.type)>"
+        let trackedResponseAlias: DeclSyntax = "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: responsePayloadType.type)>"
 
         var members: [DeclSyntax] = [trackedRequestAlias, trackedResponseAlias]
 
-        if !requestParameterNames.isEmpty, requestParameterNames != ["payload"] {
-            let metadataTypeName = metadataName(for: requestParameterNames)
-            let signature = requestParameterNames
-                .map { "\($0.sourceIdentifier): \(requestPayloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
-                .joined(separator: ", ")
-            let payloadArguments = requestParameterNames
-                .map { "\($0): \($0.sourceIdentifier)" }
-                .joined(separator: ", ")
-
+        if let factory = PayloadFactory(name: "requestPayload", payloadType: requestPayloadType, parameterNames: requestParameterNames) {
+            members.append(factory.declaration)
             members.append("""
             // swiftlint:disable:next function_parameter_count
-            static func request(\(raw: signature)) -> Request {
-                Self.request(payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
+            static func request(\(raw: factory.signature)) -> Request {
+                Self.request(payload: \(raw: factory.call))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
-            static func send(inputEvent: AnyTrackedBusEventType, \(raw: signature)) async {
-                await Self.send(inputEvent: inputEvent, payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
+            static func send(inputEvent: AnyTrackedBusEventType, \(raw: factory.signature)) async {
+                await Self.send(inputEvent: inputEvent, payload: \(raw: factory.call))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
-            static func send(eventBus: EventBus, \(raw: signature)) async {
-                await Self.send(eventBus: eventBus, payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)))
+            static func send(eventBus: EventBus, \(raw: factory.signature)) async {
+                await Self.send(eventBus: eventBus, payload: \(raw: factory.call))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
                 inputEvent: AnyTrackedBusEventType,
-                \(raw: signature),
+                \(raw: factory.signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse? {
                 try await Self.sendAndWaitForResponse(
                     inputEvent: inputEvent,
-                    payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: \(raw: factory.call),
                     timeout: timeout
                 )
             }
@@ -457,19 +583,20 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
                 eventBus: EventBus,
-                \(raw: signature),
+                \(raw: factory.signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse {
                 try await Self.sendAndWaitForResponse(
                     eventBus: eventBus,
-                    payload: Self.RequestPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: \(raw: factory.call),
                     timeout: timeout
                 )
             }
             """)
         }
 
-        members.append(contentsOf: responsePayloadBuilder(for: responseParameterNames, handlerType: handlerType))
+        let responseFactory = PayloadFactory(name: "payload", payloadType: responsePayloadType, bindings: responseBindings)
+        members.append(contentsOf: responsePayloadMembers(for: responseFactory))
 
         return members
     }
@@ -528,41 +655,39 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
         in _: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let triggerParameterNames = try arrayParameterNames(from: attribute, label: "triggerEvent", macroName: "LinkedEventHandlerPayloadAndTypes")
-        let responseParameterNames = try arrayParameterNames(from: attribute, label: "response", macroName: "LinkedEventHandlerPayloadAndTypes")
+        let responseBindings = try responsePayloadBindings(
+            from: attribute,
+            macroName: "LinkedEventHandlerPayloadAndTypes",
+            handlerProtocol: "SimpleBusEventLink",
+            sources: [.triggerEventType, .responseEventType]
+        )
         let handlerType = enclosingTypeReference(for: declaration)
-        let triggerPayloadType = "\(handlerType).TriggerEventPayload"
-        let responsePayloadType = "\(handlerType).ResponseEvent.Payload"
+        let triggerPayloadType = PayloadTypeReference(enclosingType: handlerType, member: "TriggerEventPayload")
+        let responsePayloadType = PayloadTypeReference(enclosingType: handlerType, member: "ResponseEvent.Payload")
 
         var members: [DeclSyntax] = [
-            "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, \(raw: triggerPayloadType)>",
-            "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: responsePayloadType)>",
+            "typealias TrackedTriggerEvent = TrackedBusEvent<ObjectIdentifier, \(raw: triggerPayloadType.type)>",
+            "typealias TrackedResponse = TrackedBusEvent<ObjectIdentifier, \(raw: responsePayloadType.type)>",
         ]
 
-        if !triggerParameterNames.isEmpty, triggerParameterNames != ["payload"] {
-            let metadataTypeName = metadataName(for: triggerParameterNames)
-            let signature = triggerParameterNames
-                .map { "\($0.sourceIdentifier): \(triggerPayloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
-                .joined(separator: ", ")
-            let payloadArguments = triggerParameterNames
-                .map { "\($0): \($0.sourceIdentifier)" }
-                .joined(separator: ", ")
-
+        if let factory = PayloadFactory(name: "triggerPayload", payloadType: triggerPayloadType, parameterNames: triggerParameterNames) {
+            members.append(factory.declaration)
             members.append("""
             // swiftlint:disable:next function_parameter_count
-            static func event(\(raw: signature)) -> TriggerEvent.Event {
-                Self.TriggerEvent.event(payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)))
+            static func event(\(raw: factory.signature)) -> TriggerEvent.Event {
+                Self.TriggerEvent.event(payload: \(raw: factory.call))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
                 inputEvent: AnyTrackedBusEventType,
-                \(raw: signature),
+                \(raw: factory.signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse? {
                 try await Self.sendAndWaitForResponse(
                     inputEvent: inputEvent,
-                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: \(raw: factory.call),
                     timeout: timeout
                 )
             }
@@ -571,34 +696,20 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
                 eventBus: EventBus,
-                \(raw: signature),
+                \(raw: factory.signature),
                 timeout: Duration? = nil
             ) async throws -> TrackedResponse {
                 try await Self.sendAndWaitForResponse(
                     eventBus: eventBus,
-                    payload: Self.TriggerEventPayload._eventBusPayloadInit(\(raw: payloadArguments)),
+                    payload: \(raw: factory.call),
                     timeout: timeout
                 )
             }
             """)
         }
 
-        if !responseParameterNames.isEmpty, responseParameterNames != ["payload"] {
-            let metadataTypeName = metadataName(for: responseParameterNames)
-            let signature = responseParameterNames
-                .map { "\($0.sourceIdentifier): \(responsePayloadType).\(metadataTypeName).\($0.backtickedIfNeeded)" }
-                .joined(separator: ", ")
-            let payloadArguments = responseParameterNames
-                .map { "\($0): \($0.sourceIdentifier)" }
-                .joined(separator: ", ")
-
-            members.append("""
-            // swiftlint:disable:next function_parameter_count
-            static func response(\(raw: signature)) -> ResponseEvent.Event {
-                Self.ResponseEvent.event(payload: Self.ResponseEvent.Payload._eventBusPayloadInit(\(raw: payloadArguments)))
-            }
-            """)
-        }
+        let responseFactory = PayloadFactory(name: "payload", payloadType: responsePayloadType, bindings: responseBindings)
+        members.append(contentsOf: responsePayloadMembers(for: responseFactory, responseType: "ResponseEvent.Event", wrapWith: "Self.ResponseEvent.event"))
 
         return members
     }

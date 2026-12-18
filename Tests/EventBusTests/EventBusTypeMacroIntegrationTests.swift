@@ -100,14 +100,14 @@ struct MacroLabeledPayload {
     let repeated: Bool
 
     @BusEventPayloadInit
-    init(_ value: String, apiValue localValue: Int, `repeat`: Bool = false) {
+    init(_ value: String, payload localValue: Int, `repeat`: Bool = false) {
         self.value = value
         apiValue = localValue
         repeated = `repeat`
     }
 }
 
-@SimpleBusEventPayloadAndTypes("value", "apiValue", "repeat")
+@SimpleBusEventPayloadAndTypes("value", "payload", "repeat")
 enum MacroLabeledPayloadEvent: SimpleBusEventType {
     typealias Payload = MacroLabeledPayload
 }
@@ -207,6 +207,132 @@ enum MacroReportResponseEvent: SimpleBusEventType {
 enum MacroLinkedPayloadBuilderHandler: LinkedEventPayloadHandler {
     typealias TriggerEvent = MacroResponsePayloadTriggerEvent
     typealias ResponseEvent = MacroReportResponseEvent
+}
+
+struct MacroOriginResponsePayload {
+    let originID: ObjectIdentifier
+    let result: String
+    let responseID: ObjectIdentifier
+
+    @BusEventPayloadInit
+    init(_ originID: ObjectIdentifier, result: String, responseID: ObjectIdentifier) {
+        self.originID = originID
+        self.result = result
+        self.responseID = responseID
+    }
+}
+
+@RequestResponseHandlerPayloadAndTypes(response: [
+    BusEventPayloadArgument.derived("originID", from: .handlerRequestID),
+    "result",
+    .derived("responseID", from: .handlerResponseID),
+])
+enum MacroDerivedRequestResponseHandler: RequestResponsePayloadHandler {
+    typealias ResponsePayload = MacroOriginResponsePayload
+}
+
+enum MacroOriginResponseEvent: SimpleBusEventType {
+    typealias Payload = MacroOriginResponsePayload
+}
+
+@LinkedEventHandlerPayloadAndTypes(response: [
+    .derived("originID", from: .triggerEventType),
+    .parameter("result"),
+    .derived("responseID", from: .responseEventType),
+])
+enum MacroDerivedLinkedHandler: LinkedEventPayloadHandler {
+    typealias TriggerEvent = MacroResponsePayloadTriggerEvent
+    typealias ResponseEvent = MacroOriginResponseEvent
+}
+
+struct MacroEventIdentifiers {
+    let originID: ObjectIdentifier
+    let responseID: ObjectIdentifier
+
+    @BusEventPayloadInit
+    init(originID: ObjectIdentifier, responseID: ObjectIdentifier) {
+        self.originID = originID
+        self.responseID = responseID
+    }
+}
+
+@ResponseHandlerPayloadAndTypes(response: [
+    .derived("originID", from: .triggerEventType),
+    .derived("responseID", from: .handlerResponseID),
+])
+enum MacroAllDerivedResponseHandler: ResponsePayloadHandler {
+    typealias TriggerEvent = MacroResponsePayloadTriggerEvent
+    typealias ResponsePayload = MacroEventIdentifiers
+}
+
+private enum MacroShadowingTriggerEvent: SimpleBusEventType {
+    static let eventType = ObjectIdentifier(String.self)
+}
+
+private enum MacroShadowingLinkedResponseEvent: SimpleBusEventType {
+    typealias Payload = MacroEventIdentifiers
+
+    static let eventType = ObjectIdentifier(Int.self)
+}
+
+@LinkedEventHandlerPayloadAndTypes(response: [
+    .derived("originID", from: .triggerEventType),
+    .derived("responseID", from: .responseEventType),
+])
+private enum MacroShadowingLinkedHandler: LinkedEventPayloadHandler {
+    typealias TriggerEvent = MacroShadowingTriggerEvent
+    typealias ResponseEvent = MacroShadowingLinkedResponseEvent
+}
+
+@RequestResponseHandlerPayloadAndTypes(response: [
+    .derived("originID", from: .handlerRequestID),
+    .derived("responseID", from: .handlerResponseID),
+])
+private enum MacroShadowingRequestResponseHandler: RequestResponsePayloadHandler {
+    typealias ResponsePayload = MacroEventIdentifiers
+
+    static let requestID = ObjectIdentifier(String.self)
+    static let responseID = ObjectIdentifier(Int.self)
+}
+
+@ResponseHandlerPayloadAndTypes(response: [
+    .derived("originID", from: .triggerEventType),
+    .derived("responseID", from: .handlerResponseID),
+])
+private enum MacroShadowingResponseHandler: ResponsePayloadHandler {
+    typealias TriggerEvent = MacroShadowingTriggerEvent
+    typealias ResponsePayload = MacroEventIdentifiers
+
+    static let responseID = ObjectIdentifier(Int.self)
+}
+
+private struct MacroSinglePayloadField {
+    let value: String
+
+    @BusEventPayloadInit
+    init(payload: String) {
+        value = payload
+    }
+}
+
+@RequestResponseHandlerPayloadAndTypes(response: [.parameter("payload")])
+private enum MacroSinglePayloadFieldHandler: RequestResponsePayloadHandler {
+    typealias ResponsePayload = MacroSinglePayloadField
+}
+
+private enum MacroLinkedSinglePayloadFieldResponse: SimpleBusEventType {
+    typealias Payload = MacroSinglePayloadField
+}
+
+@LinkedEventHandlerPayloadAndTypes(response: [.parameter("payload")])
+private enum MacroLinkedSinglePayloadFieldHandler: LinkedEventPayloadHandler {
+    typealias TriggerEvent = MacroResponseTriggerEvent
+    typealias ResponseEvent = MacroLinkedSinglePayloadFieldResponse
+}
+
+@RequestResponseHandlerPayloadAndTypes(response: ["payload"])
+private enum MacroWholePayloadHandler: RequestResponsePayloadHandler {
+    typealias ResponsePayload = String
 }
 
 private extension MacroResponseBuilderHandler.TrackedTriggerEvent {
@@ -386,6 +512,10 @@ struct EventBusTypeMacroIntegrationTests {
 
     @Test
     func simpleBusEventPayloadAndTypesMacroAddsTypedEventConveniences() {
+        let payload = MacroPayloadDrivenEvent.payload(message: "direct", count: 2)
+        #expect(payload.message == "direct")
+        #expect(payload.count == 2)
+
         let eventBus = EventBus()
         let trackedEvent = MacroPayloadDrivenEvent.TrackedEvent(
             busEvent: MacroPayloadDrivenEvent.event(message: "hello", count: 3),
@@ -398,13 +528,18 @@ struct EventBusTypeMacroIntegrationTests {
 
     @Test
     func payloadMacrosSupportUnlabeledSeparateAndKeywordInitializerLabels() {
-        let payload = MacroLabeledPayload._eventBusPayloadInit(value: "default", apiValue: 1)
+        let payload = MacroLabeledPayload._eventBusPayloadInit(value: "default", payload: 1)
         #expect(payload.repeated == false)
 
-        let event = MacroLabeledPayloadEvent.event(value: "value", apiValue: 2, repeat: true)
+        let event = MacroLabeledPayloadEvent.event(value: "value", payload: 2, repeat: true)
         #expect(event.payload.value == "value")
         #expect(event.payload.apiValue == 2)
         #expect(event.payload.repeated)
+
+        let directPayload = MacroLabeledPayloadEvent.payload(value: "factory", payload: 3, repeat: true)
+        #expect(directPayload.value == "factory")
+        #expect(directPayload.apiValue == 3)
+        #expect(directPayload.repeated)
     }
 
     @Test
@@ -539,6 +674,13 @@ struct EventBusTypeMacroIntegrationTests {
 
     @Test
     func responseHandlerPayloadAndTypesMacroAddsTypedResponseBuilder() {
+        let triggerPayload = MacroResponseBuilderHandler.triggerPayload(message: "trigger", count: 2)
+        let responsePayload = MacroResponseBuilderHandler.payload(label: "response", score: 4)
+        #expect(triggerPayload.message == "trigger")
+        #expect(triggerPayload.count == 2)
+        #expect(responsePayload.label == "response")
+        #expect(responsePayload.score == 4)
+
         let eventBus = EventBus()
         let trigger = MacroResponseBuilderHandler.TrackedTriggerEvent(
             busEvent: MacroResponseBuilderHandler.event(message: "hello", count: 3),
@@ -557,6 +699,13 @@ struct EventBusTypeMacroIntegrationTests {
 
     @Test
     func requestResponseHandlerPayloadAndTypesMacroAddsTypedResponseBuilder() {
+        let requestPayload = MacroRequestResponseBuilderHandler.requestPayload(message: "request", count: 3)
+        let responsePayload = MacroRequestResponseBuilderHandler.payload(label: "response", score: 4)
+        #expect(requestPayload.message == "request")
+        #expect(requestPayload.count == 3)
+        #expect(responsePayload.label == "response")
+        #expect(responsePayload.score == 4)
+
         let eventBus = EventBus()
         let request = MacroRequestResponseBuilderHandler.TrackedRequest(
             busEvent: MacroRequestResponseBuilderHandler.request(message: "hello", count: 2),
@@ -575,6 +724,13 @@ struct EventBusTypeMacroIntegrationTests {
 
     @Test
     func linkedEventHandlerPayloadAndTypesMacroAddsTypedBuilders() {
+        let triggerPayload = MacroLinkedPayloadBuilderHandler.triggerPayload(message: "trigger", count: 3)
+        let responsePayload = MacroLinkedPayloadBuilderHandler.payload(label: "response", score: 4)
+        #expect(triggerPayload.message == "trigger")
+        #expect(triggerPayload.count == 3)
+        #expect(responsePayload.label == "response")
+        #expect(responsePayload.score == 4)
+
         let eventBus = EventBus()
         let trigger = MacroLinkedPayloadBuilderHandler.TrackedTriggerEvent(
             busEvent: MacroLinkedPayloadBuilderHandler.event(message: "hello", count: 4),
@@ -589,6 +745,90 @@ struct EventBusTypeMacroIntegrationTests {
         #expect(trigger.busEvent.payload.count == 4)
         #expect(response.busEvent.payload.label == "done")
         #expect(response.linkedBuilderScore() == 7)
+    }
+
+    @Test
+    func derivedResponsePayloadsUseTheIdentifierFromTheirHandler() {
+        let requestPayload = MacroDerivedRequestResponseHandler.payload(result: "request-response")
+        let requestResponse = MacroDerivedRequestResponseHandler.response(result: "request-response")
+        #expect(requestPayload.originID == MacroDerivedRequestResponseHandler.requestID)
+        #expect(requestPayload.result == "request-response")
+        #expect(requestPayload.responseID == MacroDerivedRequestResponseHandler.responseID)
+        #expect(requestResponse.payload.originID == requestPayload.originID)
+        #expect(requestResponse.payload.result == requestPayload.result)
+        #expect(requestResponse.payload.responseID == requestPayload.responseID)
+
+        let linkedPayload = MacroDerivedLinkedHandler.payload(result: "linked")
+        let linkedResponse = MacroDerivedLinkedHandler.response(result: "linked")
+        #expect(linkedPayload.originID == MacroResponsePayloadTriggerEvent.eventType)
+        #expect(linkedPayload.result == "linked")
+        #expect(linkedPayload.responseID == MacroOriginResponseEvent.eventType)
+        #expect(linkedResponse.payload.originID == linkedPayload.originID)
+        #expect(linkedResponse.payload.result == linkedPayload.result)
+        #expect(linkedResponse.payload.responseID == linkedPayload.responseID)
+        #expect(linkedResponse.eventType == MacroOriginResponseEvent.eventType)
+        #expect(linkedResponse.eventType != linkedPayload.originID)
+    }
+
+    @Test
+    func derivedIDsMatchTheEventsWhenHandlerPropertiesShadowThem() {
+        let request = MacroShadowingRequestResponseHandler.request()
+        let requestResponse = MacroShadowingRequestResponseHandler.response()
+        let response = MacroShadowingResponseHandler.response()
+
+        #expect(requestResponse.payload.originID == request.eventType)
+        #expect(requestResponse.payload.responseID == requestResponse.eventType)
+        #expect(response.payload.responseID == response.eventType)
+        #expect(response.payload.originID == MacroShadowingTriggerEvent.event().eventType)
+    }
+
+    @Test
+    func linkedDerivedIDsMatchTheRoutedEventsWhenEventTypesShadowThem() async throws {
+        let eventBus = EventBus()
+        eventBus.register(handlers: [
+            MacroShadowingLinkedHandler.handlerRegistration { MacroShadowingLinkedHandler.payload() },
+        ])
+        let trigger = MacroShadowingTriggerEvent.event()
+        let response = try await MacroShadowingLinkedHandler.sendAndWaitForResponse(
+            eventBus: eventBus,
+            timeout: .seconds(1)
+        )
+
+        #expect(response.busEvent.payload.originID == trigger.eventType)
+        #expect(response.busEvent.payload.responseID == response.busEvent.eventType)
+    }
+
+    @Test
+    func explicitSinglePayloadFieldBuildsThePayloadForTheExistingResponseOverload() {
+        let payload = MacroSinglePayloadFieldHandler.payload(payload: "field value")
+        let response = MacroSinglePayloadFieldHandler.response(payload: payload)
+        let wholePayloadResponse = MacroWholePayloadHandler.response(payload: "whole payload")
+
+        #expect(payload.value == "field value")
+        #expect(response.payload.value == payload.value)
+        #expect(wholePayloadResponse.payload == "whole payload")
+    }
+
+    @Test
+    func linkedResponseConvenienceBuildsTheDeclaredResponseEvent() {
+        let payload = MacroLinkedSinglePayloadFieldHandler.payload(payload: "field value")
+        let response = MacroLinkedSinglePayloadFieldHandler.response(payload: payload)
+        let directResponse = MacroLinkedSinglePayloadFieldHandler.ResponseEvent.event(payload: payload)
+
+        #expect(response.eventType == directResponse.eventType)
+        #expect(response.payload.value == "field value")
+        #expect(response.payload.value == directResponse.payload.value)
+    }
+
+    @Test
+    func fullyDerivedResponseHasZeroArgumentFactories() {
+        let payload = MacroAllDerivedResponseHandler.payload()
+        let response = MacroAllDerivedResponseHandler.response()
+
+        #expect(payload.originID == MacroResponsePayloadTriggerEvent.eventType)
+        #expect(payload.responseID == MacroAllDerivedResponseHandler.responseID)
+        #expect(response.payload.originID == payload.originID)
+        #expect(response.payload.responseID == payload.responseID)
     }
 
     @Test

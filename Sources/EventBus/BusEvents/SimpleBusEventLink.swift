@@ -28,6 +28,11 @@ public extension SimpleBusEventLink {
     typealias TrackedResponse = ResponseEvent.TrackedEvent
     typealias TriggerEventPayload = TriggerEvent.Payload
 
+    /// Creates the linked response event from its complete payload.
+    static func response(payload: ResponseEvent.Payload) -> ResponseEvent.Event {
+        ResponseEvent.event(payload: payload)
+    }
+
     /// Sends this event from within a `TrackedBusEventHandler` function and waits for the response.
     ///
     /// This variant uses the latest event that is available in a `TrackedBusEventHandler` function to create and send a `TriggerEvent`,
