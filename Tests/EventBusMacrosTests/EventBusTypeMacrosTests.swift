@@ -594,6 +594,7 @@ final class EventBusTypeMacrosTests: XCTestCase {
     }
 
     func testDerivedLinkedResponseBuildsZeroArgumentHelpers() {
+        let responseEventType = "(Self.ResponseEvent.self as any SimpleBusEventType.Type).eventType"
         assertMacroExpansion(
             """
             @LinkedEventHandlerPayloadAndTypes(response: [.derived("payload", from: .responseEventType)])
@@ -608,7 +609,7 @@ final class EventBusTypeMacrosTests: XCTestCase {
 
                 // swiftlint:disable:next function_parameter_count
                 static func payload() -> Self.ResponseEvent.Payload {
-                    Self.ResponseEvent.Payload._eventBusPayloadInit(payload: Self.ResponseEvent.eventType)
+                    Self.ResponseEvent.Payload._eventBusPayloadInit(payload: \(responseEventType))
                 }
 
                 // swiftlint:disable:next function_parameter_count

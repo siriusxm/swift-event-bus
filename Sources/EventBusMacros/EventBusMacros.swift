@@ -219,8 +219,8 @@ private enum DerivedPayloadSource: String {
         switch self {
         case .handlerRequestID: "(Self.self as any \(handlerProtocol).Type).requestID"
         case .handlerResponseID: "(Self.self as any \(handlerProtocol).Type).responseID"
-        case .triggerEventType: "Self.TriggerEvent.eventType"
-        case .responseEventType: "Self.ResponseEvent.eventType"
+        case .triggerEventType: "(Self.TriggerEvent.self as any SimpleBusEventType.Type).eventType"
+        case .responseEventType: "(Self.ResponseEvent.self as any SimpleBusEventType.Type).eventType"
         }
     }
 }

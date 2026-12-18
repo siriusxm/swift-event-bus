@@ -266,7 +266,14 @@ First apply `@BusEventPayloadInit` to the payload initializer. Then apply the ma
 
 Sometimes you want to build just the payload as opposed to the entire event, for example to create the result of a payload handler. To build just the payload, call `payload(...)` on a simple event or for a handler response, `requestPayload(...)` for a request, or `triggerPayload(...)` for a trigger. The generated event builders and send helpers use those same factories.
 
-For a response initializer with a single parameter named `payload`, use `response: [.parameter("payload")]` to generate `payload(payload:)`. Pass the constructed payload to the existing `response(payload:)` overload. The shorthand `response: ["payload"]` uses the whole-payload overload only.
+For a response initializer with a single parameter named `payload`, use `response: [.parameter("payload")]` to generate `payload(payload:)`. Pass the constructed payload to `response(payload:)`.
+
+```swift
+let payload = Handler.payload(payload: value)
+let response = Handler.response(payload: payload)
+```
+
+A linked handler can also build the same event through its declared response type with `Handler.ResponseEvent.event(payload: payload)`. Use `response: ["payload"]` when callers already have the complete payload.
 
 `@BusEventPayloadInit` supports non-async, non-throwing, non-failable initializers without variadic parameters. It supports unlabeled parameters, separate external and local names, and some escaped labels such as `repeat`.
 
@@ -352,8 +359,8 @@ Pass one of these source cases directly to `.derived`.
 | --- | --- | --- |
 | `.handlerRequestID` | The handler's `requestID` | `@RequestResponseHandlerPayloadAndTypes` |
 | `.handlerResponseID` | The handler's `responseID` | `@ResponseHandlerPayloadAndTypes`, `@RequestResponseHandlerPayloadAndTypes` |
-| `.triggerEventType` | The handler's `TriggerEvent.eventType` | `@ResponseHandlerPayloadAndTypes`, `@LinkedEventHandlerPayloadAndTypes` |
-| `.responseEventType` | The linked handler's `ResponseEvent.eventType` | `@LinkedEventHandlerPayloadAndTypes` |
+| `.triggerEventType` | The routing ID of the handler's `TriggerEvent` | `@ResponseHandlerPayloadAndTypes`, `@LinkedEventHandlerPayloadAndTypes` |
+| `.responseEventType` | The routing ID of the linked handler's `ResponseEvent` | `@LinkedEventHandlerPayloadAndTypes` |
 
 Use the routing IDs supplied by the event and handler protocols. See <doc:EventGuide#Routing-identifier-details>.
 

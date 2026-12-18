@@ -48,10 +48,10 @@ public enum BusEventPayloadArgument: ExpressibleByStringLiteral, Sendable {
         /// The handler's `responseID`. Available on response and request-response handlers.
         case handlerResponseID
 
-        /// The handler's `TriggerEvent.eventType`. Available on response and linked-event handlers.
+        /// The routing ID of the handler's `TriggerEvent`. Available on response and linked-event handlers.
         case triggerEventType
 
-        /// The handler's `ResponseEvent.eventType`. Available on linked-event handlers.
+        /// The routing ID of the handler's `ResponseEvent`. Available on linked-event handlers.
         case responseEventType
     }
 

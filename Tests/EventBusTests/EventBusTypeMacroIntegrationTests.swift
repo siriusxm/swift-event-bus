@@ -265,6 +265,25 @@ enum MacroAllDerivedResponseHandler: ResponsePayloadHandler {
     typealias ResponsePayload = MacroEventIdentifiers
 }
 
+private enum MacroShadowingTriggerEvent: SimpleBusEventType {
+    static let eventType = ObjectIdentifier(String.self)
+}
+
+private enum MacroShadowingLinkedResponseEvent: SimpleBusEventType {
+    typealias Payload = MacroEventIdentifiers
+
+    static let eventType = ObjectIdentifier(Int.self)
+}
+
+@LinkedEventHandlerPayloadAndTypes(response: [
+    .derived("originID", from: .triggerEventType),
+    .derived("responseID", from: .responseEventType),
+])
+private enum MacroShadowingLinkedHandler: LinkedEventPayloadHandler {
+    typealias TriggerEvent = MacroShadowingTriggerEvent
+    typealias ResponseEvent = MacroShadowingLinkedResponseEvent
+}
+
 @RequestResponseHandlerPayloadAndTypes(response: [
     .derived("originID", from: .handlerRequestID),
     .derived("responseID", from: .handlerResponseID),
@@ -281,7 +300,7 @@ private enum MacroShadowingRequestResponseHandler: RequestResponsePayloadHandler
     .derived("responseID", from: .handlerResponseID),
 ])
 private enum MacroShadowingResponseHandler: ResponsePayloadHandler {
-    typealias TriggerEvent = MacroResponsePayloadTriggerEvent
+    typealias TriggerEvent = MacroShadowingTriggerEvent
     typealias ResponsePayload = MacroEventIdentifiers
 
     static let responseID = ObjectIdentifier(Int.self)
@@ -299,6 +318,16 @@ private struct MacroSinglePayloadField {
 @RequestResponseHandlerPayloadAndTypes(response: [.parameter("payload")])
 private enum MacroSinglePayloadFieldHandler: RequestResponsePayloadHandler {
     typealias ResponsePayload = MacroSinglePayloadField
+}
+
+private enum MacroLinkedSinglePayloadFieldResponse: SimpleBusEventType {
+    typealias Payload = MacroSinglePayloadField
+}
+
+@LinkedEventHandlerPayloadAndTypes(response: [.parameter("payload")])
+private enum MacroLinkedSinglePayloadFieldHandler: LinkedEventPayloadHandler {
+    typealias TriggerEvent = MacroResponseTriggerEvent
+    typealias ResponseEvent = MacroLinkedSinglePayloadFieldResponse
 }
 
 @RequestResponseHandlerPayloadAndTypes(response: ["payload"])
@@ -750,7 +779,23 @@ struct EventBusTypeMacroIntegrationTests {
         #expect(requestResponse.payload.originID == request.eventType)
         #expect(requestResponse.payload.responseID == requestResponse.eventType)
         #expect(response.payload.responseID == response.eventType)
-        #expect(response.payload.originID == MacroResponsePayloadTriggerEvent.eventType)
+        #expect(response.payload.originID == MacroShadowingTriggerEvent.event().eventType)
+    }
+
+    @Test
+    func linkedDerivedIDsMatchTheRoutedEventsWhenEventTypesShadowThem() async throws {
+        let eventBus = EventBus()
+        eventBus.register(handlers: [
+            MacroShadowingLinkedHandler.handlerRegistration { MacroShadowingLinkedHandler.payload() },
+        ])
+        let trigger = MacroShadowingTriggerEvent.event()
+        let response = try await MacroShadowingLinkedHandler.sendAndWaitForResponse(
+            eventBus: eventBus,
+            timeout: .seconds(1)
+        )
+
+        #expect(response.busEvent.payload.originID == trigger.eventType)
+        #expect(response.busEvent.payload.responseID == response.busEvent.eventType)
     }
 
     @Test
@@ -762,6 +807,17 @@ struct EventBusTypeMacroIntegrationTests {
         #expect(payload.value == "field value")
         #expect(response.payload.value == payload.value)
         #expect(wholePayloadResponse.payload == "whole payload")
+    }
+
+    @Test
+    func linkedResponseConvenienceBuildsTheDeclaredResponseEvent() {
+        let payload = MacroLinkedSinglePayloadFieldHandler.payload(payload: "field value")
+        let response = MacroLinkedSinglePayloadFieldHandler.response(payload: payload)
+        let directResponse = MacroLinkedSinglePayloadFieldHandler.ResponseEvent.event(payload: payload)
+
+        #expect(response.eventType == directResponse.eventType)
+        #expect(response.payload.value == "field value")
+        #expect(response.payload.value == directResponse.payload.value)
     }
 
     @Test
