@@ -273,7 +273,7 @@ let payload = Handler.payload(payload: value)
 let response = Handler.response(payload: payload)
 ```
 
-A linked handler can also build the same event through its declared response type with `Handler.ResponseEvent.event(payload: payload)`. Use `response: ["payload"]` when callers already have the complete payload.
+To build the same event through a linked handler's declared response type, call `Handler.ResponseEvent.event(payload: payload)`. With `response: ["payload"]`, pass the complete payload directly to `Handler.response(payload:)`. See ``SimpleBusEventLink/response(payload:)``.
 
 `@BusEventPayloadInit` supports non-async, non-throwing, non-failable initializers without variadic parameters. It supports unlabeled parameters, separate external and local names, and some escaped labels such as `repeat`.
 
@@ -351,7 +351,7 @@ enum CustomerDinner: RequestResponsePayloadHandler {
 
 Use `.derived("label", from: source)` in a handler macro's `response:` list to store an internal EventBus event type ID in the response payload. For example, when several linked handlers publish the same response event type, you can store the trigger's ID in the payload so a test can tell which trigger type produced the result.
 
-The first argument to `.derived` names an initializer parameter that accepts an `ObjectIdentifier`. Use the external label or the local name if the initializer parameter is unlabeled. Use a string literal or `.parameter("label")` for a value the caller supplies. List all entries in initializer order.
+The first argument to `.derived` names an initializer parameter that accepts an `ObjectIdentifier`. Use the external label or the local name if the initializer parameter is unlabeled. Use a string literal or `.parameter("label")` for a value the caller supplies. Write all entries inline and in initializer order.
 
 Pass one of these source cases directly to `.derived`.
 

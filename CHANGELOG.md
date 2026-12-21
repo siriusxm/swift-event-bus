@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Source-breaking change.** If a handwritten `payload`, `requestPayload`, or `triggerPayload` method has the same signature as a generated factory, Swift reports an `invalid redeclaration` error. See [migrating handwritten payload factories](Documentation/Releases/1.0.0-beta.2.md#migrating-handwritten-payload-factories).
 - An inferred `EventBus.ConcurrencyType.serial` expression can be ambiguous. See the [migration notes](Documentation/Releases/1.0.0-beta.2.md#migrating-existing-concurrency-modes) for fixes.
 
 ### Fixed

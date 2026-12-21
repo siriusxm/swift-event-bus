@@ -251,14 +251,18 @@ private func responsePayloadBindings(
     handlerProtocol: String,
     sources: [DerivedPayloadSource]
 ) throws -> [PayloadBinding] {
+    let syntaxError = EventBusMacroError(
+        description: "@\(macroName) `response:` entries must be written inline as string literals, "
+            + "`.parameter(...)`, or `.derived(\"field\", from: ...)`."
+    )
     let bindings = try arrayArgumentExpressions(from: attribute, label: "response", macroName: macroName).map { expression in
         guard let call = expression.as(FunctionCallExprSyntax.self) else {
-            return PayloadBinding(try stringLiteralValue(expression, macroName: macroName))
+            guard let name = try? stringLiteralValue(expression, macroName: macroName) else {
+                throw syntaxError
+            }
+            return PayloadBinding(name)
         }
 
-        let syntaxError = EventBusMacroError(
-            description: "@\(macroName) `response:` entries must be string literals, `.parameter(...)`, or `.derived(\"field\", from: ...)`."
-        )
         guard let kind = literalMemberName(call.calledExpression, of: "BusEventPayloadArgument"),
               let parameter = call.arguments.first, parameter.label == nil,
               call.trailingClosure == nil, call.additionalTrailingClosures.isEmpty

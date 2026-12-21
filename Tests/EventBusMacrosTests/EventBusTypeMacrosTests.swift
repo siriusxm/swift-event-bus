@@ -674,7 +674,8 @@ final class EventBusTypeMacrosTests: XCTestCase {
 
     func testResponsePayloadBindingsRequireInlineEnumCases() {
         let macro = "RequestResponseHandlerPayloadAndTypes"
-        let message = "@\(macro) `response:` entries must be string literals, `.parameter(...)`, or `.derived(\"field\", from: ...)`."
+        let message = "@\(macro) `response:` entries must be written inline as string literals, "
+            + "`.parameter(...)`, or `.derived(\"field\", from: ...)`."
 
         for binding in ["makeBinding()", ".derived(\"id\", from: source)", ".parameter(\"id\", \"extra\")"] {
             assertMacroExpansion(
@@ -687,6 +688,30 @@ final class EventBusTypeMacrosTests: XCTestCase {
                 macros: [macro: RequestResponseHandlerPayloadAndTypesMacro.self]
             )
         }
+    }
+
+    func testResponsePayloadBindingRejectsAConstantWithTheInlineDiagnostic() {
+        assertMacroExpansion(
+            """
+            let binding = BusEventPayloadArgument.derived("id", from: .handlerResponseID)
+
+            @RequestResponseHandlerPayloadAndTypes(response: [binding])
+            enum Job {}
+            """,
+            expandedSource: """
+            let binding = BusEventPayloadArgument.derived("id", from: .handlerResponseID)
+            enum Job {}
+            """,
+            diagnostics: [
+                DiagnosticSpec(
+                    message: "@RequestResponseHandlerPayloadAndTypes `response:` entries must be written inline as string literals, "
+                        + "`.parameter(...)`, or `.derived(\"field\", from: ...)`.",
+                    line: 3,
+                    column: 1
+                ),
+            ],
+            macros: ["RequestResponseHandlerPayloadAndTypes": RequestResponseHandlerPayloadAndTypesMacro.self]
+        )
     }
 
     func testBusEventPayloadInitSupportsInitializerLabelsAndKeywords() {
@@ -809,7 +834,8 @@ final class EventBusTypeMacrosTests: XCTestCase {
             """,
             diagnostics: [
                 DiagnosticSpec(
-                    message: "@LinkedEventHandlerPayloadAndTypes parameters must be simple string literals.",
+                    message: "@LinkedEventHandlerPayloadAndTypes `response:` entries must be written inline as string literals, "
+                        + "`.parameter(...)`, or `.derived(\"field\", from: ...)`.",
                     line: 1,
                     column: 1
                 ),
