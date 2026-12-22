@@ -266,10 +266,12 @@ First apply `@BusEventPayloadInit` to the payload initializer. Then apply the ma
 
 Sometimes you want to build just the payload as opposed to the entire event, for example to create the result of a payload handler. To build just the payload, call `payload(...)` on a simple event or for a handler response, `requestPayload(...)` for a request, or `triggerPayload(...)` for a trigger. The generated event builders and send helpers use those same factories.
 
-For a response initializer with a single parameter named `payload`, use `response: [.parameter("payload")]` to generate `payload(payload:)`. Pass the constructed payload to `response(payload:)`.
+Omit the label when a generated helper takes exactly one payload argument from the caller. Use labels for two or more caller-supplied payload arguments. The generated send helpers keep their `eventBus:`, `inputEvent:`, and `timeout:` labels. `.derived` bindings do not count. Update call-site labels when the macro changes between one and multiple caller-supplied fields.
+
+For a response initializer with a single parameter named `payload`, use `response: [.parameter("payload")]` to generate `payload(_:)`. Pass the constructed payload to `response(payload:)`.
 
 ```swift
-let payload = Handler.payload(payload: value)
+let payload = Handler.payload(value)
 let response = Handler.response(payload: payload)
 ```
 
@@ -388,8 +390,8 @@ enum PrepareDinner: LinkedEventPayloadHandler {
     typealias ResponseEvent = DinnerPrepared
 }
 
-let payload = PrepareDinner.payload(message: "Dinner is ready")
-let response = PrepareDinner.response(message: "Dinner is ready")
+let payload = PrepareDinner.payload("Dinner is ready")
+let response = PrepareDinner.response("Dinner is ready")
 ```
 
 Both calls put `DinnerRequested.eventType` in `sourceID`. When the `response:` list contains only `.derived` entries, the macro supplies every initializer argument and the caller uses `payload()` or `response()`.

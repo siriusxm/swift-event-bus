@@ -24,7 +24,7 @@ public macro SimpleBusEventTypes() = #externalMacro(module: "EventBusMacros", ty
 ///
 /// Each parameter must match, in declaration order, a parameter label from an initializer marked with
 /// ``BusEventPayloadInit()``. Pass every listed parameter when calling generated conveniences, including
-/// parameters whose payload initializer has a default value.
+/// parameters whose payload initializer has a default value. A single payload argument has no call-site label.
 @attached(member, names: named(TrackedEvent), named(payload), named(event), named(send))
 public macro SimpleBusEventPayloadAndTypes(_ parameters: String...) = #externalMacro(
     module: "EventBusMacros",
@@ -72,6 +72,7 @@ public enum BusEventPayloadArgument: ExpressibleByStringLiteral, Sendable {
 ///
 /// Names in `triggerEvent` and `response` must match, in declaration order, initializer labels exposed by
 /// ``BusEventPayloadInit()`` on the corresponding payload type. Empty arrays generate aliases only.
+/// Generated helpers omit the label when the caller supplies exactly one payload argument.
 /// In `response`, derive identifiers from `.handlerResponseID` or `.triggerEventType`.
 @attached(
     member,
@@ -91,6 +92,7 @@ public macro ResponseHandlerTypes() = #externalMacro(module: "EventBusMacros", t
 ///
 /// Names in `request` and `response` must match, in declaration order, initializer labels exposed by
 /// ``BusEventPayloadInit()`` on the corresponding payload type. Empty arrays generate aliases only.
+/// Generated helpers omit the label when the caller supplies exactly one payload argument.
 /// In `response`, derive identifiers from `.handlerRequestID` or `.handlerResponseID`.
 @attached(
     member,
@@ -114,6 +116,7 @@ public macro LinkedEventHandlerTypes() = #externalMacro(module: "EventBusMacros"
 ///
 /// Names in `triggerEvent` and `response` must match, in declaration order, initializer labels exposed by
 /// ``BusEventPayloadInit()`` on the corresponding payload type. Empty arrays generate aliases only.
+/// Generated helpers omit the label when the caller supplies exactly one payload argument.
 /// In `response`, derive identifiers from `.triggerEventType` or `.responseEventType`.
 @attached(
     member,
