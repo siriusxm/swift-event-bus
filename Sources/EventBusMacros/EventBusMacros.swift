@@ -338,6 +338,16 @@ private struct PayloadFactory {
             .joined(separator: ", ")
     }
 
+    func forwardingParameter(
+        _ label: String,
+        in context: some MacroExpansionContext
+    ) -> (declaration: String, localName: String) {
+        guard callerParameters.contains(label) else { return (label, label) }
+
+        let localName = context.makeUniqueName(label).trimmedDescription
+        return ("\(label) \(localName)", localName)
+    }
+
     var call: String {
         let arguments = callerParameters.map { parameter in
             let identifier = parameter.sourceIdentifier
@@ -407,7 +417,7 @@ public struct SimpleBusEventPayloadAndTypesMacro: MemberMacro {
         of attribute: AttributeSyntax,
         providingMembersOf declaration: some DeclGroupSyntax,
         conformingTo _: [TypeSyntax],
-        in _: some MacroExpansionContext
+        in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let parameterNames = try parameterNames(from: attribute, macroName: "SimpleBusEventPayloadAndTypes")
         let payloadType = PayloadTypeReference(enclosingType: enclosingTypeReference(for: declaration), member: "Payload")
@@ -415,6 +425,9 @@ public struct SimpleBusEventPayloadAndTypesMacro: MemberMacro {
         guard let factory = PayloadFactory(name: "payload", payloadType: payloadType, parameterNames: parameterNames) else {
             return [trackedEventAlias]
         }
+
+        let inputEvent = factory.forwardingParameter("inputEvent", in: context)
+        let eventBus = factory.forwardingParameter("eventBus", in: context)
 
         return [
             trackedEventAlias,
@@ -427,14 +440,14 @@ public struct SimpleBusEventPayloadAndTypesMacro: MemberMacro {
             """,
             """
             // swiftlint:disable:next function_parameter_count
-            static func send(inputEvent: AnyTrackedBusEventType, \(raw: factory.signature)) async {
-                await Self.send(inputEvent: inputEvent, payload: \(raw: factory.call))
+            static func send(\(raw: inputEvent.declaration): AnyTrackedBusEventType, \(raw: factory.signature)) async {
+                await Self.send(inputEvent: \(raw: inputEvent.localName), payload: \(raw: factory.call))
             }
             """,
             """
             // swiftlint:disable:next function_parameter_count
-            static func send(eventBus: EventBus, \(raw: factory.signature)) async {
-                await Self.send(eventBus: eventBus, payload: \(raw: factory.call))
+            static func send(\(raw: eventBus.declaration): EventBus, \(raw: factory.signature)) async {
+                await Self.send(eventBus: \(raw: eventBus.localName), payload: \(raw: factory.call))
             }
             """,
         ]
@@ -467,7 +480,7 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
         of attribute: AttributeSyntax,
         providingMembersOf declaration: some DeclGroupSyntax,
         conformingTo _: [TypeSyntax],
-        in _: some MacroExpansionContext
+        in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let triggerParameterNames = try arrayParameterNames(from: attribute, label: "triggerEvent", macroName: "ResponseHandlerPayloadAndTypes")
         let responseBindings = try responsePayloadBindings(
@@ -485,6 +498,10 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
         var members: [DeclSyntax] = [trackedTriggerAlias, trackedResponseAlias]
 
         if let factory = PayloadFactory(name: "triggerPayload", payloadType: triggerPayloadType, parameterNames: triggerParameterNames) {
+            let inputEvent = factory.forwardingParameter("inputEvent", in: context)
+            let eventBus = factory.forwardingParameter("eventBus", in: context)
+            let timeout = factory.forwardingParameter("timeout", in: context)
+
             members.append(factory.declaration)
             members.append("""
             // swiftlint:disable:next function_parameter_count
@@ -495,28 +512,28 @@ public struct ResponseHandlerPayloadAndTypesMacro: MemberMacro {
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
-                inputEvent: AnyTrackedBusEventType,
+                \(raw: inputEvent.declaration): AnyTrackedBusEventType,
                 \(raw: factory.signature),
-                timeout: Duration? = nil
+                \(raw: timeout.declaration): Duration? = nil
             ) async throws -> TrackedResponse? {
                 try await Self.sendAndWaitForResponse(
-                    inputEvent: inputEvent,
+                    inputEvent: \(raw: inputEvent.localName),
                     payload: \(raw: factory.call),
-                    timeout: timeout
+                    timeout: \(raw: timeout.localName)
                 )
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
-                eventBus: EventBus,
+                \(raw: eventBus.declaration): EventBus,
                 \(raw: factory.signature),
-                timeout: Duration? = nil
+                \(raw: timeout.declaration): Duration? = nil
             ) async throws -> TrackedResponse {
                 try await Self.sendAndWaitForResponse(
-                    eventBus: eventBus,
+                    eventBus: \(raw: eventBus.localName),
                     payload: \(raw: factory.call),
-                    timeout: timeout
+                    timeout: \(raw: timeout.localName)
                 )
             }
             """)
@@ -536,7 +553,7 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
         of attribute: AttributeSyntax,
         providingMembersOf declaration: some DeclGroupSyntax,
         conformingTo _: [TypeSyntax],
-        in _: some MacroExpansionContext
+        in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let requestParameterNames = try arrayParameterNames(from: attribute, label: "request", macroName: "RequestResponseHandlerPayloadAndTypes")
         let responseBindings = try responsePayloadBindings(
@@ -554,6 +571,10 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
         var members: [DeclSyntax] = [trackedRequestAlias, trackedResponseAlias]
 
         if let factory = PayloadFactory(name: "requestPayload", payloadType: requestPayloadType, parameterNames: requestParameterNames) {
+            let inputEvent = factory.forwardingParameter("inputEvent", in: context)
+            let eventBus = factory.forwardingParameter("eventBus", in: context)
+            let timeout = factory.forwardingParameter("timeout", in: context)
+
             members.append(factory.declaration)
             members.append("""
             // swiftlint:disable:next function_parameter_count
@@ -563,41 +584,41 @@ public struct RequestResponseHandlerPayloadAndTypesMacro: MemberMacro {
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
-            static func send(inputEvent: AnyTrackedBusEventType, \(raw: factory.signature)) async {
-                await Self.send(inputEvent: inputEvent, payload: \(raw: factory.call))
+            static func send(\(raw: inputEvent.declaration): AnyTrackedBusEventType, \(raw: factory.signature)) async {
+                await Self.send(inputEvent: \(raw: inputEvent.localName), payload: \(raw: factory.call))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
-            static func send(eventBus: EventBus, \(raw: factory.signature)) async {
-                await Self.send(eventBus: eventBus, payload: \(raw: factory.call))
+            static func send(\(raw: eventBus.declaration): EventBus, \(raw: factory.signature)) async {
+                await Self.send(eventBus: \(raw: eventBus.localName), payload: \(raw: factory.call))
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
-                inputEvent: AnyTrackedBusEventType,
+                \(raw: inputEvent.declaration): AnyTrackedBusEventType,
                 \(raw: factory.signature),
-                timeout: Duration? = nil
+                \(raw: timeout.declaration): Duration? = nil
             ) async throws -> TrackedResponse? {
                 try await Self.sendAndWaitForResponse(
-                    inputEvent: inputEvent,
+                    inputEvent: \(raw: inputEvent.localName),
                     payload: \(raw: factory.call),
-                    timeout: timeout
+                    timeout: \(raw: timeout.localName)
                 )
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
-                eventBus: EventBus,
+                \(raw: eventBus.declaration): EventBus,
                 \(raw: factory.signature),
-                timeout: Duration? = nil
+                \(raw: timeout.declaration): Duration? = nil
             ) async throws -> TrackedResponse {
                 try await Self.sendAndWaitForResponse(
-                    eventBus: eventBus,
+                    eventBus: \(raw: eventBus.localName),
                     payload: \(raw: factory.call),
-                    timeout: timeout
+                    timeout: \(raw: timeout.localName)
                 )
             }
             """)
@@ -660,7 +681,7 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
         of attribute: AttributeSyntax,
         providingMembersOf declaration: some DeclGroupSyntax,
         conformingTo _: [TypeSyntax],
-        in _: some MacroExpansionContext
+        in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let triggerParameterNames = try arrayParameterNames(from: attribute, label: "triggerEvent", macroName: "LinkedEventHandlerPayloadAndTypes")
         let responseBindings = try responsePayloadBindings(
@@ -679,6 +700,10 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
         ]
 
         if let factory = PayloadFactory(name: "triggerPayload", payloadType: triggerPayloadType, parameterNames: triggerParameterNames) {
+            let inputEvent = factory.forwardingParameter("inputEvent", in: context)
+            let eventBus = factory.forwardingParameter("eventBus", in: context)
+            let timeout = factory.forwardingParameter("timeout", in: context)
+
             members.append(factory.declaration)
             members.append("""
             // swiftlint:disable:next function_parameter_count
@@ -689,28 +714,28 @@ public struct LinkedEventHandlerPayloadAndTypesMacro: MemberMacro {
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
-                inputEvent: AnyTrackedBusEventType,
+                \(raw: inputEvent.declaration): AnyTrackedBusEventType,
                 \(raw: factory.signature),
-                timeout: Duration? = nil
+                \(raw: timeout.declaration): Duration? = nil
             ) async throws -> TrackedResponse? {
                 try await Self.sendAndWaitForResponse(
-                    inputEvent: inputEvent,
+                    inputEvent: \(raw: inputEvent.localName),
                     payload: \(raw: factory.call),
-                    timeout: timeout
+                    timeout: \(raw: timeout.localName)
                 )
             }
             """)
             members.append("""
             // swiftlint:disable:next function_parameter_count
             static func sendAndWaitForResponse(
-                eventBus: EventBus,
+                \(raw: eventBus.declaration): EventBus,
                 \(raw: factory.signature),
-                timeout: Duration? = nil
+                \(raw: timeout.declaration): Duration? = nil
             ) async throws -> TrackedResponse {
                 try await Self.sendAndWaitForResponse(
-                    eventBus: eventBus,
+                    eventBus: \(raw: eventBus.localName),
                     payload: \(raw: factory.call),
-                    timeout: timeout
+                    timeout: \(raw: timeout.localName)
                 )
             }
             """)

@@ -266,7 +266,7 @@ First apply `@BusEventPayloadInit` to the payload initializer. Then apply the ma
 
 Sometimes you want to build just the payload as opposed to the entire event, for example to create the result of a payload handler. To build just the payload, call `payload(...)` on a simple event or for a handler response, `requestPayload(...)` for a request, or `triggerPayload(...)` for a trigger. The generated event builders and send helpers use those same factories.
 
-Omit the label when a generated helper takes exactly one payload argument from the caller. Use labels for two or more caller-supplied payload arguments and for routing parameters such as `eventBus`, `inputEvent`, and `timeout`.
+Omit the label when a generated helper takes exactly one payload argument from the caller. Use labels for two or more caller-supplied payload arguments. The generated send helpers keep their `eventBus:`, `inputEvent:`, and `timeout:` labels. `.derived` bindings do not count. Update call-site labels when the macro changes between one and multiple caller-supplied fields.
 
 For a response initializer with a single parameter named `payload`, use `response: [.parameter("payload")]` to generate `payload(_:)`. Pass the constructed payload to `response(payload:)`.
 

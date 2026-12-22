@@ -74,6 +74,33 @@ private enum NamingFixtures {
         typealias Payload = ResponseFields
     }
 
+    struct RoutingFields: Equatable {
+        let eventBus: String
+        let inputEvent: String
+        let timeout: Duration
+
+        @BusEventPayloadInit
+        init(eventBus: String, inputEvent: String, timeout: Duration) {
+            self.eventBus = eventBus
+            self.inputEvent = inputEvent
+            self.timeout = timeout
+        }
+    }
+
+    enum RoutingTrigger: SimpleBusEventType {
+        typealias Payload = RoutingFields
+    }
+
+    enum RoutingResponse: SimpleBusEventType {
+        typealias Payload = RoutingFields
+    }
+
+    @LinkedEventHandlerPayloadAndTypes(triggerEvent: ["eventBus", "inputEvent", "timeout"])
+    enum RoutingHandler: LinkedEventPayloadHandler {
+        typealias TriggerEvent = RoutingTrigger
+        typealias ResponseEvent = RoutingResponse
+    }
+
     @LinkedEventHandlerPayloadAndTypes(
         triggerEvent: ["TriggerEvent", "sendAndWaitForResponse"],
         response: ["ResponseEvent", "response"]
@@ -125,6 +152,41 @@ struct EventBusMacroNamingTests {
     func classEventCanUseAParameterNamedEvent() {
         let event = NamingFixtures.ClassEvent.event(URL: "https://example.com", event: 3)
         #expect(event.payload.event == 3)
+    }
+
+    @Test
+    func routingArgumentsAndPayloadFieldsCanShareLabels() async throws {
+        let eventBus = EventBus()
+        let handlerDelay: Duration = .milliseconds(25)
+        eventBus.register(handlers: [
+            NamingFixtures.RoutingHandler.handlerRegistration { fields in
+                try await Task.sleep(for: handlerDelay)
+                return fields
+            },
+        ])
+
+        let fields = NamingFixtures.RoutingFields(eventBus: "bus field", inputEvent: "input field", timeout: .zero)
+        let fromBus = try await NamingFixtures.RoutingHandler.sendAndWaitForResponse(
+            eventBus: eventBus,
+            eventBus: fields.eventBus,
+            inputEvent: fields.inputEvent,
+            timeout: fields.timeout,
+            timeout: .seconds(3)
+        )
+        #expect(fromBus.busEvent.payload == fields)
+
+        let inputEvent = NamingFixtures.URL.TrackedEvent(
+            busEvent: NamingFixtures.URL.event(URL: "https://example.com", event: 4),
+            eventBus: eventBus
+        )
+        let fromInput = try await NamingFixtures.RoutingHandler.sendAndWaitForResponse(
+            inputEvent: inputEvent,
+            eventBus: fields.eventBus,
+            inputEvent: fields.inputEvent,
+            timeout: fields.timeout,
+            timeout: .seconds(3)
+        )
+        #expect(fromInput?.busEvent.payload == fields)
     }
 
     @Test

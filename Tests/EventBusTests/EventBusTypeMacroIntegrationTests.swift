@@ -793,6 +793,9 @@ struct EventBusTypeMacroIntegrationTests {
             busEvent: MacroSingleFieldEvent.event("trigger"),
             eventBus: eventBus
         )
+        await MacroSingleFieldEvent.send(eventBus: eventBus, "from bus")
+        await MacroSingleFieldEvent.send(inputEvent: inputEvent, "from input")
+
         let chainedResponse = try await MacroSingleFieldHandler.sendAndWaitForResponse(
             inputEvent: inputEvent,
             "chained request",
