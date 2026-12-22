@@ -262,7 +262,18 @@ Protocol functions involved are event initializers and send/sendAndWait variatio
 - `send`
 - `sendAndWaitForResponse`
 
-First apply `@BusEventPayloadInit` to the payload initializer. Then apply the matching `*PayloadAndTypes` macro to the event or handler. String names must match the initializer's external parameter labels and declaration order. For an unlabeled parameter, use its local name. All listed arguments remain required by generated event and handler conveniences, even when the payload initializer supplies a default value. This is required because swift's macro generation technology is limited and doesn't allow us to introspect the payload type's initializer directly from the event declarations where it's used.
+First apply `@BusEventPayloadInit` to the payload initializer. Then apply the matching `*PayloadAndTypes` macro to the event or handler. String names must match the initializer's external parameter labels and declaration order. For an unlabeled parameter, use its local name. Callers pass every parameter listed as a string, including parameters with initializer defaults. A handler's `response:` list can also supply values using `.derived` bindings. See <doc:EventGuide#Deriving-response-payload-fields> for details.
+
+Sometimes you want to build just the payload as opposed to the entire event, for example to create the result of a payload handler. To build just the payload, call `payload(...)` on a simple event or for a handler response, `requestPayload(...)` for a request, or `triggerPayload(...)` for a trigger. The generated event builders and send helpers use those same factories.
+
+For a response initializer with a single parameter named `payload`, use `response: [.parameter("payload")]` to generate `payload(payload:)`. Pass the constructed payload to `response(payload:)`.
+
+```swift
+let payload = Handler.payload(payload: value)
+let response = Handler.response(payload: payload)
+```
+
+To build the same event through a linked handler's declared response type, call `Handler.ResponseEvent.event(payload: payload)`. With `response: ["payload"]`, pass the complete payload directly to `Handler.response(payload:)`. See ``SimpleBusEventLink/response(payload:)``.
 
 `@BusEventPayloadInit` supports non-async, non-throwing, non-failable initializers without variadic parameters. It supports unlabeled parameters, separate external and local names, and some escaped labels such as `repeat`.
 
@@ -336,6 +347,53 @@ enum CustomerDinner: RequestResponsePayloadHandler {
 }
 ```
 
+#### Deriving response payload fields
+
+Use `.derived("label", from: source)` in a handler macro's `response:` list to store an internal EventBus event type ID in the response payload. For example, when several linked handlers publish the same response event type, you can store the trigger's ID in the payload so a test can tell which trigger type produced the result.
+
+The first argument to `.derived` names an initializer parameter that accepts an `ObjectIdentifier`. Use the external label or the local name if the initializer parameter is unlabeled. Use a string literal or `.parameter("label")` for a value the caller supplies. Write all entries inline and in initializer order.
+
+Pass one of these source cases directly to `.derived`.
+
+| Source | Value | Supported handler macros |
+| --- | --- | --- |
+| `.handlerRequestID` | The handler's `requestID` | `@RequestResponseHandlerPayloadAndTypes` |
+| `.handlerResponseID` | The handler's `responseID` | `@ResponseHandlerPayloadAndTypes`, `@RequestResponseHandlerPayloadAndTypes` |
+| `.triggerEventType` | The routing ID of the handler's `TriggerEvent` | `@ResponseHandlerPayloadAndTypes`, `@LinkedEventHandlerPayloadAndTypes` |
+| `.responseEventType` | The routing ID of the linked handler's `ResponseEvent` | `@LinkedEventHandlerPayloadAndTypes` |
+
+Use the routing IDs supplied by the event and handler protocols. See <doc:EventGuide#Routing-identifier-details>.
+
+```swift
+struct DinnerResult {
+    let sourceID: ObjectIdentifier
+    let message: String
+
+    @BusEventPayloadInit
+    init(sourceID: ObjectIdentifier, message: String) {
+        self.sourceID = sourceID
+        self.message = message
+    }
+}
+
+enum DinnerRequested: SimpleBusEventType {}
+
+enum DinnerPrepared: SimpleBusEventType {
+    typealias Payload = DinnerResult
+}
+
+@LinkedEventHandlerPayloadAndTypes(response: [.derived("sourceID", from: .triggerEventType), "message"])
+enum PrepareDinner: LinkedEventPayloadHandler {
+    typealias TriggerEvent = DinnerRequested
+    typealias ResponseEvent = DinnerPrepared
+}
+
+let payload = PrepareDinner.payload(message: "Dinner is ready")
+let response = PrepareDinner.response(message: "Dinner is ready")
+```
+
+Both calls put `DinnerRequested.eventType` in `sourceID`. When the `response:` list contains only `.derived` entries, the macro supplies every initializer argument and the caller uses `payload()` or `response()`.
+
 ### Decoupled Internal Observers
 
 There are many options for expressing your processes with event flows. One option to explore is whether to have your controller/orchestrator handler functions explicitly send events to all involved components, or whether to have some components observe the process events and react without the controller/orchestrator being aware of the interaction. Each approach has its merits and drawbacks. For general discussion, see Martin Fowler's ["Event Collaboration"](https://martinfowler.com/eaaDev/EventCollaboration.html). If you decide an interaction is better modeled with an observer, use the `ResponseHandler` protocols if the observer's processing of each event should be modeled as unique, or `LinkedEventPayloadHandler` to reuse the observer's event responses (see ["Reusing Response Payloads And Events" above](#reusing-response-payloads-and-events)).
@@ -388,8 +446,6 @@ Second, when an event is sent, the `EventBus` wraps it in a similar type with a 
 
 The primitives are deliberately low-level and flexible so the `EventBus` can support many event paradigms. But using them directly puts the integration work on you. You maintain your own event routing IDs and match them by hand across event definition, handler registration, and event sending. The result: added boilerplate, cut-and-paste errors, and bugs that don't surface until runtime.
 
-For a manual routing example using primitive `BusEvent`s, `EventBus.add`, and `sendAndWaitForMatchingResult`, see [manualBusEventIntegration()](https://github.com/siriusxm/swift-event-bus/blob/main/Tests/EventBusTests/EventBusDeepExampleTests%2BManualBusEvents.swift#L140).
-
 The `EventBus` provides a better alternative in a layer of Swift protocols that use the event's type directly as its routing ID and implement the integration wiring as reusable protocol extension functions that eliminate boilerplate and move most error discovery to compile time. Currently available protocols are:
 
 - `SimpleBusEventType` declares a reusable event that is not tied to a specific handler.
@@ -400,6 +456,14 @@ The `EventBus` provides a better alternative in a layer of Swift protocols that 
 - `SimpleBusEventLink` allows a caller to send any existing event and wait for any other event. This is useful for testing, or for sending an event and waiting for a side-effect event rather than the defined response.
 - `LinkedEventPayloadHandler` works like `RequestResponsePayloadHandler`, but allows references to any two externally defined events as the request and response. This is useful for reusing response events across related handlers.
 - `LinkedTrackedBusEventHandler` works like `LinkedEventPayloadHandler`, but integrates the entire `TrackedBusEvent` rather than just the payload.
+
+### Routing identifier details
+
+Much of the benefit of the `SimpleBusEventType` and related event protocols comes from internally declaring and referencing their `eventTypes` using the protocol type's Swift `ObjectIdentifier`. That works best if you treat `BusEvent` internals as read-only and use them directly for event tracking and identification. Avoid declaring your own static `eventType`, `eventID`, `requestID`, or `responseID` on a conforming type. A same-named property can hide the framework's ID when code accesses the concrete type. The standard builders and registrations still use the framework's IDs, so code that reads the shadowing property can record a payload ID that differs from the event's routing ID, time out waiting for a response, or miss the intended handlers when cancelling.
+
+If you're adapting an existing system and need to keep its routing IDs, create manual `BusEvent` values with those IDs as their `eventType`. Use the same IDs when registering handlers and waiting for matching events.
+
+For a manual routing example using primitive `BusEvent`s, `EventBus.add`, and `sendAndWaitForMatchingResult`, see [manualBusEventIntegration()](https://github.com/siriusxm/swift-event-bus/blob/main/Tests/EventBusTests/EventBusDeepExampleTests%2BManualBusEvents.swift#L140).
 
 ## Handler Internals
 
