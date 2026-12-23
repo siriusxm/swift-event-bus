@@ -7,8 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.2] - 2026-12-23
+
 ### Added
-- Initial event bus implementation.
 - Made serial handler buffer size, prefetching, and full-buffer strategy configurable.
 - Added payload factories to event macros and support for deriving response payload fields from event identifiers.
 
@@ -23,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cancelled pending serial handler invocations when cancelling by event type.
 - Enforced the configured serial buffer limit. By default, each serial handler can queue up to 1,024 pending events.
 - Fixed event macros so generated tracked event types can be extended when their payload defaults to `Void`.
+
+## [1.0.0-beta.1] - 2026-09-09
+
+### Added
+- Initial event bus implementation.
 
 <!--
 When cutting a release, move the Unreleased entries under a new version
