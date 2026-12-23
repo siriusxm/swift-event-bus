@@ -1,12 +1,12 @@
 # EventBus releases
 
-## Current release: 1.0.0-beta.1
+## Current release: 1.0.0-beta.2
 
-`1.0.0-beta.1` is the first public prerelease of `EventBus` and establishes the `EventBus` 1.0 public API. SiriusXM intends to preserve source compatibility from this beta through the stable `1.0.0` release. During the public beta, development will focus on community validation, documentation, reliability, and backward-compatible improvements so adopters can move forward without disruption.
+`1.0.0-beta.2` adds configurable serial handler buffers and new event macro helpers. If you are upgrading from beta.1, check the release notes for source changes affecting macro-generated helpers and some uses of `.serial`.
 
 The stable release will follow a period of public availability and evaluation.
 
-- [Release notes for 1.0.0-beta.1](Documentation/Releases/1.0.0-beta.1.md)
+- [Release notes for 1.0.0-beta.2](Documentation/Releases/1.0.0-beta.2.md)
 - [GitHub releases](https://github.com/siriusxm/swift-event-bus/releases)
 
 ## Swift Package Manager channels
@@ -21,12 +21,12 @@ Use an exact requirement while the supported release is a prerelease:
 dependencies: [
     .package(
         url: "https://github.com/siriusxm/swift-event-bus.git",
-        exact: "1.0.0-beta.1"
+        exact: "1.0.0-beta.2"
     )
 ]
 ```
 
-Current supported prerelease: [1.0.0-beta.1](https://github.com/siriusxm/swift-event-bus/releases/tag/1.0.0-beta.1)
+The current supported prerelease is [1.0.0-beta.2](https://github.com/siriusxm/swift-event-bus/releases/tag/1.0.0-beta.2).
 
 ### Stable release
 
@@ -51,11 +51,13 @@ The `main` branch is unstable and unsupported. It may change without notice and 
 
 | Version | Channel | Support status | Release notes |
 | --- | --- | --- | --- |
-| 1.0.0-beta.1 | Prerelease | Supported preview | [Notes](Documentation/Releases/1.0.0-beta.1.md) |
+| 1.0.0-beta.2 | Prerelease | Supported preview | [Notes](Documentation/Releases/1.0.0-beta.2.md) |
 
-### Previous supported versions
+### Previous versions
 
-There are no previous releases. As support moves forward, this section will retain installable back-revisions, links, and their support status.
+| Version | Channel | Support status | Release notes |
+| --- | --- | --- | --- |
+| [1.0.0-beta.1](https://github.com/siriusxm/swift-event-bus/releases/tag/1.0.0-beta.1) | Prerelease | Unsupported | [Notes](Documentation/Releases/1.0.0-beta.1.md) |
 
 ## Versioning and support
 

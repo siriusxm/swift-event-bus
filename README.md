@@ -29,13 +29,13 @@ Use the `EventBus` when asynchronous interactions between services are becoming 
 
 ## Installation
 
-The current supported release is the `1.0.0-beta.1` public preview. Add it with an exact Swift Package Manager requirement:
+The current supported release is the `1.0.0-beta.2` public preview. Use an exact Swift Package Manager requirement.
 
 ```swift
 dependencies: [
     .package(
         url: "https://github.com/siriusxm/swift-event-bus.git",
-        exact: "1.0.0-beta.1"
+        exact: "1.0.0-beta.2"
     )
 ]
 ```
@@ -51,7 +51,7 @@ Then add `EventBus` to your target dependencies:
 )
 ```
 
-See [Release channels and supported versions](RELEASES.md) for the supported prerelease, future stable releases, previous supported versions, and the unsupported tip-of-tree dependency.
+See [Release channels and supported versions](RELEASES.md) for the supported prerelease, future stable releases, previous versions, and the unsupported tip-of-tree dependency.
 
 ## Quickstart
 
@@ -229,7 +229,7 @@ See [Concurrency types](https://siriusxm.github.io/swift-event-bus/docs/document
 
 ## Project Status
 
-`1.0.0-beta.1` is the first public prerelease and supported preview of `EventBus`. The stable release will follow a period of public availability and evaluation. See [Release channels and supported versions](RELEASES.md).
+The stable release will follow a period of public availability and evaluation. For migration instructions from beta.1, see the [beta.2 release notes](Documentation/Releases/1.0.0-beta.2.md).
 
 ## License
 
