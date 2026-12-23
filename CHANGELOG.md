@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Corrected the GitHub Pages base path so the DocC documentation loads its assets.
-- Cancelled pending serial handler invocations when cancelling by event type.
+- Serial event cancellation cancels pending events of the specified type.
 - Enforced the configured serial buffer limit. By default, each serial handler can queue up to 1,024 pending events.
 - Fixed event macros so generated tracked event types can be extended when their payload defaults to `Void`.
 
